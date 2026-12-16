@@ -21,14 +21,14 @@ const run = (...args) =>
     timeout: 60000,
   });
 try {
-  run("install", "codex", "--no-login");
+  run("install", "codex");
   console.log(
     cross.sync("codex", ["plugin", "marketplace", "list", "--json"], {
       env,
       encoding: "utf8",
     }).stdout,
   );
-  run("install", "codex", "--no-login");
+  run("install", "codex");
   const child = cross("codex", ["app-server"], {
     env,
     cwd: temp,

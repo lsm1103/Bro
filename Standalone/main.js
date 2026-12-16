@@ -14,7 +14,11 @@ async function main() {
     return install(host, op === "prepare");
   if (op === "adapter") return adapter(host);
   if (op === "daemon") return daemon(host);
-  if (op === "mcp") return serve(host, call);
+  if (op === "mcp") {
+    if (!process.env.BRO_NO_RECURSION)
+      ensure(host).catch((e) => console.error(e.message));
+    return serve(host, call);
+  }
   if (op === "stop") return stop();
   if (op === "start") return console.log(await ensure(host));
   if (op === "status") return console.log((await status()) || "尚未运行");

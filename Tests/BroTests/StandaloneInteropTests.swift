@@ -81,10 +81,22 @@ extension PeerNetworkTests {
         let reverse = try JSONDecoder().decode(TeamResponse.self, from: await probe.call([
             "action":"ask", "member":owner.me.id, "project":project.id, "question":"Mac 能否收到？"]))
         XCTAssertEqual(reverse.text,"Mac 已收到插件的问题。")
+        _ = try await probe.call(["action":"invite","member":owner.me.id])
+        try await until("未收到独立插件创建的项目") { owner.invitations.contains { $0.incoming } }
+        let invitation = try XCTUnwrap(owner.invitations.first { $0.incoming })
+        try owner.decideInvitation(invitation.id, accept:true)
+        try await until("Mac 无法核验独立插件签名的名单") {
+            owner.isOnline(card.person.id, projectID:invitation.projectID)
+        }
+        let cross = try await owner.request(id:UUID().uuidString, memberID:card.person.id,
+            projectID:invitation.projectID, question:"独立插件创建的项目可用吗？")
+        XCTAssertEqual(cross.text,"独立插件已收到项目问题。")
         let other = try await make("Mac 另一位成员")
         try await bind(owner,other)
         try await add(other,to:project,by:owner)
         try await until("另一位 Mac 成员没有收到独立插件的加密公钥") { other.isOnline(card.person.id,projectID:project.id) }
+        owner.stop()
+        try await until("创建者未离线") { !other.isOnline(owner.me.id) }
         let encrypted = try await other.request(id:UUID().uuidString, memberID:card.person.id,projectID:project.id,question:"未绑定成员之间能否加密问答？")
         XCTAssertEqual(encrypted.text,"独立插件已收到项目问题。")
         other.onInquiry = { [weak other] inquiry, _ in

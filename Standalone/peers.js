@@ -432,7 +432,11 @@ export class Peers extends Ledger {
         if (notices.includes(n.notice))
           n.pending = n.pending.filter((x) => x !== m);
       if (notices.length) this.save();
-      if (rosters.length === 8 || notices.length === 64) l.directory();
+      if (
+        rosters.length === 8 ||
+        this.s.notices.some((n) => n.pending.includes(m))
+      )
+        l.directory();
       if (!this.uses(m)) l.socket.end();
       return;
     }

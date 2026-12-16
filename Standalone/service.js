@@ -32,6 +32,7 @@ export async function openService(dir, host = "codex", local = false, model) {
     n,
     model || ((...args) => complete(dir, ...args)),
   );
+  n.reservedNames = () => s.local;
   n.onAsk = (...args) => service.receive(...args);
   await n.start(local);
   return service;

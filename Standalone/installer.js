@@ -71,6 +71,7 @@ function prepare(host) {
   for (const f of ["assets/glyph.png", "assets/logo.png"])
     write(f, Buffer.from(files[f], "base64"));
   write("bro.cjs", bundle);
+  write("THIRD_PARTY_NOTICES.txt", files.notices);
   let skill = files["skills/bro/SKILL.md"]
     .replaceAll("原生客户端", "本机工作区")
     .replaceAll("原生窗口", "本机工作区");
@@ -84,7 +85,12 @@ function prepare(host) {
   const root = claude ? "${CLAUDE_PLUGIN_ROOT}" : "${PLUGIN_ROOT}";
   const server = {
     command: codex ? "node" : process.execPath,
-    args: [root + "/bro.cjs", "mcp", host],
+    args: [
+      root + "/bro.cjs",
+      "mcp",
+      host,
+      ...(process.env.BRO_HOME ? [dir] : []),
+    ],
   };
   if (codex) Object.assign(server, { type: "stdio", cwd: root });
   write(codex ? "mcp.json" : claude ? ".mcp.json" : "mcp_config.json", {
@@ -242,7 +248,7 @@ export async function install(host, prepareOnly) {
   register(host, cli, folder);
   const entry = path.join(folder.dest, "bro.cjs");
   run(process.execPath, [entry, "start", host]);
-  if (win && !process.argv.includes("--no-login")) {
+  if (win && process.argv.includes("--login")) {
     const command = '"' + process.execPath + '" "' + entry + '" daemon ' + host;
     run("reg.exe", [
       "add",

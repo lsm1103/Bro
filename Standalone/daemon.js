@@ -11,6 +11,13 @@ import { check, pin } from "./identity.js";
 import { html, invoke, validate, version } from "./protocol.js";
 import { openService } from "./service.js";
 export const win = process.platform === "win32";
+// 宿主可能过滤环境变量，测试和自定义工作区通过插件参数传递。
+if (
+  process.argv[2] === "mcp" &&
+  process.argv[4] &&
+  path.isAbsolute(process.argv[4])
+)
+  process.env.BRO_HOME = process.argv[4];
 export const dir = path.resolve(
   process.env.BRO_HOME ||
     path.join(

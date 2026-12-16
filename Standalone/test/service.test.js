@@ -125,3 +125,41 @@ test("只读模型协商，拒绝工具和可写模式", async (t) => {
   await assert.rejects(run("tool"));
   await assert.rejects(run("write"));
 });
+test("同名项目隔离，自主咨询开关，多人同题和结论", async (t) => {
+  const answer = async () =>
+    JSON.stringify({ scope: "project", use: [], answer: "周四" });
+  const a = await setup(t, "甲"),
+    b = await setup(t, "乙", answer),
+    c = await setup(t, "丙", answer);
+  await b.edit("project", { project: "同名" });
+  await bind(a.net, b.net);
+  await bind(a.net, c.net);
+  const p = a.net.create("同名");
+  await invite(a.net, b.net, p);
+  await invite(a.net, c.net, p);
+  assert.notEqual(b.group("同名")?.id, p.id);
+  assert.equal(b.s.local.length, 2);
+  const questions = a
+    .directory()
+    .roles.map((r) => ({ id: r.id, question: "何时？" }));
+  const args = { mode: "auto", project: p.name, questions, requestId: "自动" };
+  const ask = (data) => a.chat("codex", "本次", "ask", data);
+  await assert.rejects(ask(args));
+  await a.edit("auto", {
+    project: p.name,
+    revision: p.revision,
+    enabled: "true",
+  });
+  const result = await ask(args);
+  assert.equal(result.replies.length, 2);
+  assert.ok(result.replies.every((r) => r.audience === "host"));
+  await assert.rejects(a.chat("codex", "本次", "relay", result));
+  const t2 = await ask({ ...args, requestId: "讨论", mode: "discuss" });
+  assert.equal(t2.replies.length, 2);
+  const done = await a.chat("codex", "本次", "finish", {
+    session: t2.session,
+    turn: t2.turn,
+    conclusion: "两人均回复周四",
+  });
+  assert.equal(done.conclusion, "两人均回复周四");
+});

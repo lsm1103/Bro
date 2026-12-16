@@ -5,8 +5,9 @@ permissions:
 jobs:
   plugin:
     strategy:
+      fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
@@ -18,7 +19,10 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: npm run build
-      - run: npm test
       - run: npm install -g @openai/codex@0.177.4
-      - run: node test/install.js
+      - name: 用仓库里的成品验证安装、升级和实际加载
+        run: node test/install.js
+      - run: npm test
+      - run: npm run build
+      - name: 从源码构建后再验一次
+        run: npm test

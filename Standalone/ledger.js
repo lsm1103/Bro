@@ -248,11 +248,25 @@ export class Ledger {
     delete copy.alias;
     if (old?.alias) copy.alias = old.alias;
     else if (
+      (!old && this.reservedNames?.().includes(p.name)) ||
       this.s.projects.some(
         (a) => a.id !== p.id && (a.alias || a.name) === p.name,
       )
-    )
-      copy.alias = p.name.slice(0, 36) + " · " + p.id.slice(0, 8);
+    ) {
+      const taken = new Set([
+        ...(this.reservedNames?.() || []),
+        ...this.s.projects.map((a) => a.alias || a.name),
+      ]);
+      let counter = 1;
+      do {
+        copy.alias =
+          [...p.name].slice(0, 32).join("") +
+          " · " +
+          p.id.slice(0, 8) +
+          (counter === 1 ? "" : "-" + counter);
+        counter++;
+      } while (taken.has(copy.alias));
+    }
     for (const [m, c] of Object.entries(cards))
       if (m !== me) this.s.links[m] ??= { card: structuredClone(c) };
     for (const {
@@ -285,6 +299,7 @@ export class Ledger {
       const n = this.s.rosters[p.id];
       if (
         n &&
+        p.ownerID !== m &&
         n.body.generation > (link.known[p.id] || 0) &&
         rosters.length < 8
       )
@@ -293,6 +308,19 @@ export class Ledger {
     for (const item of this.s.notices)
       if (item.pending.includes(m) && notices.length < 64)
         notices.push(item.notice);
+    // 转交仍包含退出成员的旧名单时，必须随附对应轮次的签名撤销。
+    for (const { notice } of this.s.notices) {
+      const b = notice.body;
+      if (
+        !notices.includes(notice) &&
+        rosters.some(
+          (r) =>
+            r.body.project.id === b.projectID &&
+            r.body.project.memberships[b.memberID] === b.membership,
+        )
+      )
+        notices.push(notice);
+    }
     return {
       receipt: id(),
       person: this.me,
@@ -320,6 +348,10 @@ export class Ledger {
     );
     if (l.bindingID !== d.bindingID) this.unbind(m);
     l.card.person = d.person;
+    for (const p of this.common(m)) {
+      const index = p.members.findIndex((a) => a.id === m);
+      if (index >= 0) p.members[index] = d.person;
+    }
     for (const n of d.mesh.notices) this.notice(n, m);
     for (const p of this.common(m))
       if (
@@ -329,6 +361,8 @@ export class Ledger {
       )
         this.retire(p.id);
     for (const n of d.mesh.rosters) this.merge(n, m, l.card.pin);
+    for (const n of d.mesh.notices)
+      if (n.body.kind === "leave") this.notice(n, m);
     if (!l.bindingID) return;
     for (const i of this.s.invites.filter((i) => i.member === m)) {
       const p = this.project(i.projectID),

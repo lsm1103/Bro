@@ -22,6 +22,24 @@ const acp = "node_modules/@agentclientprotocol/codex-acp/";
 files.acp = gzipSync(fs.readFileSync(acp + "dist/index.js")).toString("base64");
 files.license = fs.readFileSync(acp + "LICENSE", "utf8");
 files.market = JSON.parse(read("../../.agents/plugins/marketplace.json"));
+const notices = [];
+for (const [key, meta] of Object.entries(
+  JSON.parse(fs.readFileSync("package-lock.json")).packages,
+)) {
+  if (!key || meta.dev) continue;
+  const name = fs
+    .readdirSync(key)
+    .find((f) => /^license(\.txt|\.md)?$/i.test(f));
+  if (!name) throw Error("未找到许可文件 " + key);
+  notices.push(
+    key.slice(13) +
+      " " +
+      meta.version +
+      "\n" +
+      fs.readFileSync(key + "/" + name, "utf8"),
+  );
+}
+files.notices = notices.join("\n\n");
 const result = await build({
   entryPoints: ["main.js"],
   platform: "node",

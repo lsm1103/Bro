@@ -198,6 +198,7 @@ export class Workspace {
     switch (op) {
       case "disconnect":
         s.managed[host] = false;
+        this.context = id();
         break;
       case "profile": {
         const value = {
