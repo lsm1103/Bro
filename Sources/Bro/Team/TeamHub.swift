@@ -18,6 +18,7 @@ final class TeamHub {
         let salt = TeamCheck.newSecret()
         lazy var nonce = TeamClaim.commitment(salt)
         var confirmed = false
+        var multiProject = false
         var memberID: String?
         var request: TeamJoinRequest?
         var candidate: TeamAccount?
@@ -31,6 +32,7 @@ final class TeamHub {
         let from: String
         let to: String
         let role: String
+        let project: String
         let revision: Int
         let deadline: Date
     }
@@ -38,6 +40,7 @@ final class TeamHub {
     private let team: TeamIdentity
     private var accounts: [TeamAccount]
     private var members: [TeamMember]
+    private var projects: [TeamProject]
     private var peers = [UUID: Peer]()
     private var token: TeamInvite?
     private var listing: LANListing?
@@ -51,13 +54,14 @@ final class TeamHub {
     var onLocal: ((TeamFrame) -> Void)?
     var onPending: (([TeamJoinRequest]) -> Void)?
     var onTokenUsed: (() -> Void)?
-    var onStore: (([TeamAccount]) throws -> Void)?
+    var onStore: (([TeamAccount], [TeamProject]) throws -> Void)?
     var onIssue: ((String) -> Void)?
 
-    init(team: TeamIdentity, accounts: [TeamAccount]) {
+    init(team: TeamIdentity, accounts: [TeamAccount], projects: [TeamProject]) {
+        self.projects = projects
         self.team = team
         self.accounts = accounts
-        members = [.init(id: team.memberID, name: team.displayName, online: true, isHost: true, paused: false, roles: [])]
+        members = [.init(id: team.memberID, name: team.displayName, online: true, isHost: true, paused: false, roles: [], multiProject: true)]
         members += accounts.map {
             .init(id: $0.id, name: $0.name, online: false, isHost: false, paused: false, roles: [], savedBroName: $0.broName)
         }
@@ -105,8 +109,10 @@ final class TeamHub {
             if let id = peer.memberID {
                 self.receive(message, from: id)
             } else if case .claim(let claim) = message, !peer.nonce.isEmpty, Date() < peer.deadline {
+                peer.multiProject = claim.multiProject == true
                 self.authenticate(peer, claim)
             } else if case .applyNearby(let claim) = message, !peer.nonce.isEmpty, Date() < peer.deadline {
+                peer.multiProject = claim.multiProject == true
                 self.applyNearby(peer, claim)
             } else if case .confirmNearby = message, let request = peer.request, request.nearby,
                       self.listing != nil, !peer.confirmed, Date() < peer.deadline {
@@ -170,7 +176,9 @@ final class TeamHub {
             }
             self.token = nil
             onTokenUsed?()
-            let request = TeamJoinRequest(id: UUID().uuidString, name: claim.name, code: String(format: "%06d", Int.random(in: 0..<1_000_000)))
+            let request = TeamJoinRequest(id: UUID().uuidString, name: claim.name,
+                                          code: String(format: "%06d", Int.random(in: 0..<1_000_000)),
+                                          canChooseProject: peer.multiProject)
             peer.request = request
             peer.candidate = TeamAccount(id: UUID().uuidString, name: claim.name, key: claim.deviceKey)
             peer.deadline = Date().addingTimeInterval(120)
@@ -179,7 +187,7 @@ final class TeamHub {
         }
     }
 
-    func decide(_ requestID: String, approve: Bool) {
+    func decide(_ requestID: String, approve: Bool, projectID: String? = nil) {
         guard let peer = peers.values.first(where: { $0.request?.id == requestID }),
               let account = peer.candidate else { return }
         guard approve, peer.deadline > Date() else { return drop(peer, "申请未通过或已经过期。") }
@@ -196,21 +204,67 @@ final class TeamHub {
               !accounts.contains(where: { $0.key == account.key }) else {
             return drop(peer, "项目已满、显示名已被使用或此设备已加入。请联系管理员。")
         }
-        guard save(accounts + [account]) else { return drop(peer, "主机无法保存成员，本次未加入。") }
+        // 附近申请只对应广播的项目。新版一次性邀请可以只入团队，也可明确指定一个项目。
+        let initial = projects.first { $0.id == team.teamID }?.id ?? ""
+        let choice = projectID ?? initial
+        guard (peer.request?.canChooseProject == true || choice == initial),
+              choice.isEmpty || projects.contains(where: { $0.id == choice }),
+              peer.multiProject || choice == team.teamID else {
+            return drop(peer, "入组项目已变化或版本不兼容，请更新布洛后重新申请。")
+        }
+        guard save(accounts + [account], addingTo: choice) else { return drop(peer, "主机无法保存成员，本次未加入。") }
         members.append(.init(id: account.id, name: account.name, online: false, isHost: false, paused: false, roles: []))
         admit(peer, account)
     }
 
-    private func save(_ updated: [TeamAccount]) -> Bool {
+    private func save(_ updated: [TeamAccount], addingTo projectID: String? = nil) -> Bool {
+        let all = Set(updated.map(\.id)).union([team.memberID])
+        let added = Set(updated.map(\.id)).subtracting(accounts.map(\.id))
+        var next = projects
+        for i in next.indices {
+            var ids = next[i].memberIDs.intersection(all)
+            if next[i].id == projectID { ids.formUnion(added) }
+            next[i].setMembers(ids)
+        }
         do {
             guard let onStore else { return false }
-            try onStore(updated)
+            try onStore(updated, next)
             accounts = updated
+            projects = next
             return true
         } catch {
             onIssue?("成员变更未保存，请检查本机磁盘后重试。")
             return false
         }
+    }
+
+    func updateMembers(_ selected: Set<String>, project name: String, revision: String?, ending: Bool) throws {
+        let index = projects.firstIndex { $0.name == name }
+        guard let onStore, selected.isSubset(of: Set(accounts.map(\.id))),
+              TeamCheck.line(name, max: 48), index.map({ projects[$0].revision }) == revision else {
+            throw BroError.message("成员或项目已经变化。请重新打开项目成员页。")
+        }
+        var next = projects
+        if ending {
+            guard let index, selected.isEmpty else { throw BroError.message("项目状态已变化。") }
+            next.remove(at: index)
+        } else if let index {
+            next[index].setMembers(selected.union([team.memberID]))
+        } else {
+            guard !selected.isEmpty, next.count < TeamProject.limit else {
+                throw BroError.message("请至少选择一位同事。每个团队最多协作 \(TeamProject.limit) 个项目。")
+            }
+            var created = TeamProject(id: UUID().uuidString, name: name, revision: "", memberships: [:])
+            created.setMembers(selected.union([team.memberID]))
+            next.append(created)
+        }
+        guard next != projects else { return }
+        try onStore(accounts, next)
+        projects = next
+        for (id, route) in routes where !authorized(route) {
+            finish(id, .init(status: .cancelled), cancel: true)
+        }
+        roster()
     }
 
     private func admit(_ peer: Peer, _ account: TeamAccount) {
@@ -219,6 +273,11 @@ final class TeamHub {
         mine.isHost = false
         mine.memberID = account.id
         mine.displayName = account.name
+        if !projects.contains(where: { $0.id == team.teamID && $0.includes(account.id) }) {
+            guard peer.multiProject else { return drop(peer, "请升级布洛以使用团队多项目。") }
+            mine.project = team.name
+        }
+        members[index].multiProject = peer.multiProject
         peer.memberID = account.id
         peer.request = nil
         peer.candidate = nil
@@ -255,11 +314,34 @@ final class TeamHub {
 
     private func connection(_ id: String) -> Peer? { peers.values.first { $0.memberID == id } }
 
+    // 每台设备只能获得自己所在项目的名称、成员范围与可用角色，团队通讯录仍然可见。
+    private func roster(for recipient: String, modern: Bool) -> TeamFrame {
+        let visible = projects.filter { $0.includes(recipient) && (modern || $0.id == team.teamID) }
+        let rows = members.map { member in
+            var value = member
+            if modern && member.id == recipient { value.projects = visible }
+            let shared = visible.filter { $0.includes(member.id) }
+            value.roles = member.roles.compactMap { role in
+                let allowed = shared.filter { role.isPublished(in: $0.id, teamID: team.teamID) }
+                guard !allowed.isEmpty else { return nil }
+                var copy = role
+                if let access = role.projectAccess {
+                    copy.projectAccess = access.filter { key, _ in allowed.contains { $0.id == key } }
+                    copy.allowsProjectAI = copy.projectAccess?[team.teamID] ?? copy.projectAccess?.values.first
+                    if role.isContact { copy.summary = "按项目问答范围回复" }
+                }
+                return copy
+            }
+            return value
+        }
+        return .roster(rows)
+    }
+
     private func roster() {
-        let data = TeamFrame.roster(members)
-        onLocal?(data)
-        for peer in Array(peers.values) where peer.memberID != nil {
-            if !peer.channel.transmit(data) { drop(peer); return }
+        onLocal?(roster(for: team.memberID, modern: true))
+        for peer in Array(peers.values) {
+            guard let id = peer.memberID else { continue }
+            if !peer.channel.transmit(roster(for: id, modern: peer.multiProject)) { drop(peer); return }
         }
     }
 
@@ -271,10 +353,14 @@ final class TeamHub {
         return true
     }
 
-    private func canReceive(_ id: String, role: String, revision: Int) -> Bool {
-        members.contains { member in
-            member.id == id && member.online && !member.paused &&
-            member.roles.contains { $0.id == role && $0.revision == revision }
+    private func authorized(_ route: Route) -> Bool {
+        guard let group = projects.first(where: { $0.id == route.project }),
+              group.includes(route.from), group.includes(route.to) else { return false }
+        return members.contains { member in
+            member.id == route.to && member.online && !member.paused &&
+            member.roles.contains {
+                $0.id == route.role && $0.revision == route.revision && $0.isPublished(in: group.id, teamID: team.teamID)
+            }
         }
     }
 
@@ -297,7 +383,7 @@ final class TeamHub {
             }
             members[index].roles = roles
             members[index].paused = paused
-            for (id, route) in routes where route.to == sender && !canReceive(sender, role: route.role, revision: route.revision) {
+            for (id, route) in routes where route.to == sender && !authorized(route) {
                 finish(id, .init(status: .unavailable), cancel: true)
             }
             roster()
@@ -306,29 +392,44 @@ final class TeamHub {
             guard routes[id] == nil else { return }
             let now = Date()
             let rate = (attempts[sender] ?? []).filter { now.timeIntervalSince($0) < 60 }
-            guard project == team.project, sender != target, rate.count < 24, recent[id] == nil,
-                  routes.values.filter({ $0.from == sender }).count < 4,
-                  canReceive(target, role: role, revision: revision) else {
+            let route = Route(from: sender, to: target, role: role,
+                              project: projects.first { $0.name == project }?.id ?? "",
+                              revision: revision, deadline: now.addingTimeInterval(150))
+            guard sender != target, rate.count < 24, recent[id] == nil,
+                  routes.values.filter({ $0.from == sender }).count < 4, authorized(route) else {
                 send(.reply(id, TeamResponse(status: .unavailable)), to: sender)
                 return
             }
             attempts[sender] = rate + [now]
             recent[id] = now
-            routes[id] = Route(from: sender, to: target, role: role, revision: revision, deadline: now.addingTimeInterval(150))
-            let inquiry = TeamInquiry(id: id, teamID: team.teamID, project: team.project, requesterID: sender,
+            routes[id] = route
+            let inquiry = TeamInquiry(id: id, teamID: team.teamID, project: project, requesterID: sender,
                                       requesterName: members[index].name, roleID: role, question: question)
             if !send(.deliver(inquiry, revision: revision), to: target) { finish(id, .init(status: .unavailable)) }
         case .review(let id):
             if let route = routes[id], route.to == sender { send(.review(id), to: route.from) }
         case .reply(let id, let reply):
             guard let route = routes[id], route.to == sender else { return }
-            guard reply.valid, route.deadline > Date(), canReceive(sender, role: route.role, revision: route.revision) else {
+            guard reply.valid, route.deadline > Date(), authorized(route) else {
                 finish(id, .init(status: .unavailable))
                 return
             }
             finish(id, reply.status == .answered ? reply : .init(status: reply.status))
         case .cancel(let id):
             if routes[id]?.from == sender { finish(id, .init(status: .cancelled), cancel: true) }
+        case .leaveProject(let id, let revision):
+            if sender != team.memberID, let row = projects.first(where: { $0.id == id && $0.includes(sender) }) {
+                // 普通成员只能移除自己，不能修改他人或替主机解散项目。
+                var next = projects
+                guard let i = next.firstIndex(of: row), revision == row.revision, let onStore else { roster(); return }
+                next[i].setMembers(row.memberIDs.subtracting([sender]))
+                do {
+                    try onStore(accounts, next)
+                    projects = next
+                    for (id, route) in routes where !authorized(route) { finish(id, .init(status: .cancelled), cancel: true) }
+                } catch { onIssue?("未能保存成员退出。") }
+                roster()
+            }
         case .leave: remove(sender)
         case .pong: break
         default: if let peer = connection(sender) { drop(peer) }

@@ -1,7 +1,7 @@
 import Foundation
 import CryptoKit
 
-// 一个团队绑定一个项目。对外只有本人选择发布的角色，不序列化本机 AgentProfile。
+// project 保留原版首次入组的项目名。实时可访问项目以主机下发的成员目录为准。
 struct TeamIdentity: Codable, Hashable {
     var teamID: String
     var name: String
@@ -19,6 +19,9 @@ struct TeamMember: Codable, Identifiable, Hashable {
     var paused: Bool
     var roles: [TeamRole]
     var savedBroName: String?
+    // 只有接收者自己的目录行带有这一份授权清单。旧版会忽略新增字段。
+    var projects: [TeamProject]?
+    var multiProject: Bool?
     var broName: String { roles.first(where: \.isContact)?.broName ?? savedBroName ?? "\(name)的布洛" }
 
     var valid: Bool {
@@ -38,6 +41,13 @@ struct TeamRole: Codable, Identifiable, Hashable {
     var revision: Int = 1
     var allowsProjectAI: Bool?
     var broName: String?
+    // 项目编号 -> 是否允许自主咨询。旧角色只属于旧版默认项目。
+    var projectAccess: [String: Bool]?
+
+    func isPublished(in id: String, teamID: String) -> Bool {
+        if let projectAccess { return projectAccess[id] != nil }
+        return id == teamID
+    }
 }
 
 struct TeamJoinRequest: Identifiable, Hashable {
@@ -46,6 +56,7 @@ struct TeamJoinRequest: Identifiable, Hashable {
     var code: String
     var nearby = false
     var approved = false
+    var canChooseProject = false
 }
 
 struct TeamInquiry: Codable, Hashable, Identifiable {
@@ -84,7 +95,9 @@ enum TeamCheck {
             (1...58).contains($0.id.utf8.count) && $0.id.utf8.allSatisfy {
                 (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
             } && line($0.role, max: 48) && $0.revision > 0 && ($0.summary.isEmpty || line($0.summary, max: 240)) &&
-            ($0.broName == nil || ($0.isContact && line($0.broName ?? "", max: 24)))
+            ($0.broName == nil || ($0.isContact && line($0.broName ?? "", max: 24))) &&
+            ($0.projectAccess?.count ?? 0) <= TeamProject.limit &&
+            ($0.projectAccess?.keys.allSatisfy { UUID(uuidString: $0) != nil } ?? true)
         }
     }
 
@@ -139,6 +152,8 @@ struct TeamLocalState: Codable {
     var projectRoles: Set<String>?
     var broName: String?
     var visibility: GroupVisibility?
+    var projects: [TeamProject]?
+    var projectPreferences: [String: TeamProjectPreferences]?
     var groupVisibility: GroupVisibility { visibility ?? .invitation }
     var effectiveName: String { broName ?? "\(identity.displayName)的布洛" }
 }
@@ -177,6 +192,7 @@ struct TeamClaim: Codable {
     var deviceKey: Data
     var proof: Data
     var invite: Data?
+    var multiProject: Bool?
 
     // 每条已固定主机证书的 TLS 连接只使用一次随机挑战，重连不再使用邀请。
     static func signedBytes(teamID: String, challenge: Data, memberID: String?, name: String) -> Data {
@@ -215,6 +231,7 @@ enum TeamFrame: Codable {
     case reply(String, TeamResponse)
     case cancel(String)
     case leave
+    case leaveProject(id: String, revision: String)
     case ping
     case pong
 }

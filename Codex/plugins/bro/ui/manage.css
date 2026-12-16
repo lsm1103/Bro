@@ -114,3 +114,7 @@ textarea.editor{resize:vertical;min-height:66px;max-height:43vh;line-height:1.65
  .sheet>footer .row{justify-content:flex-end}.form-error{min-width:100%}.tabs{gap:1px}.tabs button{padding:5px 7px}
  .list-head .editor{max-width:35%}.console .toolbar .status{font-size:11px}
 }
+.project-switch{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 16px}
+.project-switch .row{min-width:0;flex:1}
+.project-switch .editor{width:auto;max-width:min(270px,65vw);margin:0;font-weight:500}
+.project-switch .muted{margin:0;font-size:12px}

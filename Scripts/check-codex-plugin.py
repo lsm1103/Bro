@@ -47,7 +47,7 @@ def check():
             signal.signal(signal.SIGALRM,timeout)
             signal.alarm(35)
             try:
-                rpc("initialize", {"clientInfo":{"name":"bro_verify","title":"布洛联调检查","version":"0.6.0"},
+                rpc("initialize", {"clientInfo":{"name":"bro_verify","title":"布洛联调检查","version":"0.7.0"},
                                    "capabilities":{"experimentalApi":True}})
                 rpc("initialized",notify=True)
                 inventory = rpc("mcpServerStatus/list",{"serverName":"bro","detail":"full"})

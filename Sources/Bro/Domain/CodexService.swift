@@ -117,27 +117,40 @@ final class CodexService {
     private func directory(full: Bool, scope: String?, host: ACPProvider) -> Output {
         var output: Output = ["workspace": workspace, "projects": model.projects]
         let team = model.team
-        if let identity = team.settings {
-            output["team"] = ["name": identity.name, "project": identity.project, "connected": team.connected,
-                              "autoConsult": team.autoConsult, "me": identity.displayName,
-                              "members": team.members.map { member in
-                                  ["name": member.name, "broName": member.broName, "mine": member.id == identity.memberID,
-                                   "online": team.connected && member.online, "paused": member.paused,
-                                   "canAsk": team.connected && member.online && !member.paused &&
-                                      member.id != identity.memberID && !member.roles.isEmpty] as Output
-                              }] as Output
+        let boundProject = scope.flatMap { key in
+            model.sessions.first { $0.codexScope == key && ($0.pluginHost ?? .codex) == host }?.project
         }
-        let roles = (model.agents + team.directoryProfiles).filter { full || $0.enabled }.map { role -> Output in
+        let preferred = boundProject ?? (team.project(model.session.project) != nil ? model.session.project : team.defaultProject)
+        if let identity = team.settings {
+            let catalog: [Output] = team.projects.map { group in
+                ["name": group.name, "autoConsult": team.automaticallyConsults(group.name),
+                 "members": team.participants(in: group.name).map(\.name)]
+            }
+            let members: [Output] = team.members.map { member in
+                let permitted = team.projects.filter { $0.includes(member.id) }.map(\.name)
+                let canAsk = permitted.filter { name in
+                    team.directoryProfiles(for: name).contains { $0.enabled && $0.personID == "lan." + member.id }
+                }
+                return ["name": member.name, "broName": member.broName, "mine": member.id == identity.memberID,
+                        "online": team.connected && member.online, "paused": member.paused,
+                        "projects": permitted, "canAsk": canAsk.contains(preferred), "canAskIn": canAsk]
+            }
+            output["team"] = ["name": identity.name, "project": team.project(preferred)?.name ?? "",
+                              "connected": team.connected, "autoConsult": team.automaticallyConsults(preferred),
+                              "me": identity.displayName, "members": members, "projects": catalog] as Output
+        }
+        func entry(_ role: AgentProfile, project: String?) -> Output {
             var row: Output = ["id": role.id, "name": role.name, "role": role.role,
                                "mine": role.isMine, "summary": role.summary.shortened(160)]
-            if role.isRemote {
+            if let project {
                 row["remote"] = true
                 row["contact"] = role.isContact
                 if let member = team.members.first(where: { "lan." + $0.id == role.personID }) {
                     row["broName"] = member.broName
                 }
-                row["automatic"] = team.canConsultAutomatically(role)
-                row["project"] = team.settings?.project ?? ""
+                row["automatic"] = team.canConsultAutomatically(role, project: project)
+                row["autoConsult"] = team.automaticallyConsults(project)
+                row["project"] = project
             }
             if full {
                 row["enabled"] = role.enabled
@@ -145,6 +158,10 @@ final class CodexService {
                 row["person"] = role.personID
             }
             return row
+        }
+        var roles = model.agents.filter { full || $0.enabled }.map { entry($0, project: nil) }
+        for group in team.projects where boundProject == nil || group.name == boundProject {
+            roles += team.directoryProfiles(for: group.name).filter { full || $0.enabled }.map { entry($0, project: group.name) }
         }
         output["roles"] = roles
         if let scope, let s = model.sessions.first(where: { $0.codexScope == scope && ($0.pluginHost ?? .codex) == host }) {
@@ -222,7 +239,7 @@ final class CodexService {
         data["replies"] = replies
         let answered = Set(replies.compactMap { $0["id"] as? String })
         data["missing"] = (user.codexQuestions ?? []).filter { !answered.contains($0.id) }.map {
-            model.agent($0.id)?.label ?? $0.id
+            model.agent($0.id, project: s.project)?.label ?? $0.id
         }
         return data
     }
@@ -260,17 +277,17 @@ final class CodexService {
         }
         let existing = try bound(r)
         let roles = try queries.map { q -> AgentProfile in
-            guard let role = model.agent(q.id), role.enabled, !(existing?.excludedIDs.contains(role.id) ?? false) else {
+            guard let role = model.agent(q.id, project: project), role.enabled, !(existing?.excludedIDs.contains(role.id) ?? false) else {
                 throw BroError.message("有角色不可用或已被移出本会话，请重新查看角色目录。")
             }
             if role.isRemote {
-                guard model.team.settings?.project == project else {
+                guard model.team.project(project) != nil else {
                     throw BroError.message("该成员只能接收所属团队项目的咨询。")
                 }
-                guard mode != .auto || model.team.autoConsult else {
+                guard mode != .auto || model.team.automaticallyConsults(project) else {
                     throw BroError.message("团队自动咨询尚未开启。请先点名该同事，或在布洛团队页开启本项目的自动咨询。")
                 }
-                guard mode != .auto || model.team.canConsultAutomatically(role) else { throw BroError.message("请明确点名要联系的同事。") }
+                guard mode != .auto || model.team.canConsultAutomatically(role, project: project) else { throw BroError.message("请明确点名要联系的同事。") }
             }
             return role
         }
@@ -327,7 +344,7 @@ final class CodexService {
         let initial = (user.codexQuestions ?? []).compactMap { q -> TurnReply? in
             guard let log = logs.first(where: { $0.agentID == q.id && $0.stage == .consult && $0.audience == .selected }),
                   let item = model.histories[s.id]?.first(where: { $0.auditID == log.id && !$0.isStreaming && !$0.interrupted }),
-                  let role = model.agent(q.id), role.enabled, item.authorRevision == role.revision,
+                  let role = model.agent(q.id, project: s.project), role.enabled, item.authorRevision == role.revision,
                   !s.excludedIDs.contains(q.id) else { return nil }
             return TurnReply(role: role, text: item.text, logID: log.id, audience: .selected)
         }

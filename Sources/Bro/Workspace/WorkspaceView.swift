@@ -35,6 +35,9 @@ struct WorkspaceView: View {
             DeskEditSheet(request: request)
                 .environmentObject(model)
         }
+        .sheet(item: $model.memberEditor) { request in
+            ProjectMembersSheet(team: model.team, request: request).environmentObject(model)
+        }
         .sheet(isPresented: $model.searchVisible) {
             DeskSearchSheet().environmentObject(model)
         }
@@ -64,7 +67,7 @@ struct WorkspaceView: View {
                     } else {
                         DeskTranscript().id(model.session.id)
                     }
-                    DeskComposer(focusTicket: $focusTicket).id(model.session.id)
+                    if !model.projects.isEmpty { DeskComposer(focusTicket: $focusTicket).id(model.session.id) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .disabled(model.inspectorVisible && panel.floating)
@@ -95,12 +98,12 @@ private struct DeskSessionHeader: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(model.session.title)
+            Text(model.session.displayTitle)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(DeskPalette.ink)
                 .lineLimit(1)
-                .help(model.session.title)
-                .onTapGesture(count: 2) { editing = .rename(model.session) }
+                .help(model.session.displayTitle)
+                .onTapGesture(count: 2) { if !model.isPlaceholder(model.session) { editing = .rename(model.session) } }
 
             Menu {
                 DeskSessionActions(session: model.session, editing: $editing)
@@ -113,6 +116,9 @@ private struct DeskSessionHeader: View {
             .menuStyle(.button)
             .buttonStyle(DeskButtonStyle())
             .fixedSize()
+            .opacity(model.isPlaceholder(model.session) ? 0 : 1)
+            .disabled(model.isPlaceholder(model.session))
+            .accessibilityHidden(model.isPlaceholder(model.session))
             .help("会话选项")
             .accessibilityLabel("会话选项")
 
@@ -279,12 +285,12 @@ private struct DeskWelcome: View {
 
     var body: some View {
         VStack(spacing: 17) {
-            Text("这次想一起解决什么？")
+            Text(model.projects.isEmpty ? "先创建一个项目" : "这次想一起解决什么？")
                 .font(.system(size: 25, weight: .semibold))
                 .foregroundStyle(DeskPalette.ink)
             DeskProjectMenu(editing: $editing)
             VStack(alignment: .leading, spacing: 3) {
-                ForEach(examples, id: \.self) { prompt in
+                ForEach(model.projects.isEmpty ? [] : examples, id: \.self) { prompt in
                     Button {
                         model.draft = model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             ? prompt : model.draft + "\n" + prompt
@@ -332,7 +338,7 @@ struct DeskProjectMenu: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "folder")
-                Text(model.session.project).lineLimit(1)
+                Text(model.session.project.isEmpty ? "新建项目" : model.session.project).lineLimit(1)
                 Image(systemName: "chevron.down").font(.system(size: 10))
             }
             .font(.system(size: 12))

@@ -32,7 +32,7 @@ extension TeamCoordinator {
 
     func configureDiscovery() {
         guard let identity = settings, identity.isHost, let host, let hub else { return }
-        let listing = visibility == .listed
+        let listing = visibility == .listed && projects.contains(where: { $0.id == identity.teamID })
             ? LANListing(teamID: identity.teamID, name: identity.name, project: identity.project, pin: host.pin)
             : nil
         hub.setListing(listing)
@@ -48,7 +48,7 @@ extension TeamCoordinator {
             guard info.pin.isEmpty || info.pin == service.pin else {
                 throw BroError.message("主机密钥已改变。请恢复原密钥，或解散旧团队后重新邀请。")
             }
-            let router = TeamHub(team: info.identity, accounts: info.accounts)
+            let router = TeamHub(team: info.identity, accounts: info.accounts, projects: info.directory(members: members))
             hub = router
             host = service
             configureDiscovery()
@@ -58,9 +58,10 @@ extension TeamCoordinator {
                 if !requests.isEmpty { self?.model?.announce("有一位同事申请加入，请在团队页核对") }
             }
             router.onTokenUsed = { [weak self] in self?.cancelInvite() }
-            router.onStore = { [weak self] accounts in
+            router.onStore = { [weak self] accounts, projects in
                 guard let self, var value = self.local, self.hostReady else { throw BroError.message("主机已停止。") }
                 value.accounts = accounts
+                value.acceptProjects(projects)
                 try self.persist(value)
             }
             router.onIssue = { [weak self] in self?.issue = $0 }
@@ -221,7 +222,7 @@ extension TeamCoordinator {
                     let bytes = TeamClaim.nearbyBytes(listing, challenge: nonce, name: identity.displayName)
                     guard let proof = try? key.signature(for: bytes) else { return self.abortConnection("签名失败。") }
                     pairing = (nonce, proof)
-                    let claim = TeamClaim(name: identity.displayName, deviceKey: key.publicKey.rawRepresentation, proof: proof)
+                    let claim = TeamClaim(name: identity.displayName, deviceKey: key.publicKey.rawRepresentation, proof: proof, multiProject: true)
                     if !link.transmit(.applyNearby(claim)) { self.abortConnection("申请未发送。") }
                     return
                 }
@@ -229,7 +230,7 @@ extension TeamCoordinator {
                 let bytes = TeamClaim.signedBytes(teamID: teamID, challenge: nonce, memberID: id, name: identity.displayName)
                 guard let proof = try? key.signature(for: bytes) else { return self.abortConnection("无法验证本机身份。") }
                 let claim = TeamClaim(memberID: id, name: identity.displayName,
-                                      deviceKey: key.publicKey.rawRepresentation, proof: proof, invite: inviteKey)
+                                      deviceKey: key.publicKey.rawRepresentation, proof: proof, invite: inviteKey, multiProject: true)
                 if !link.transmit(.claim(claim)) { self.abortConnection("身份验证未完成。") }
             case .nearbyReview(let salt):
                 guard let pair = pairing, listing != nil, !self.connected, self.joinCode.isEmpty,
@@ -249,7 +250,11 @@ extension TeamCoordinator {
                 if let listing {
                     validJoin = self.applicantConfirmed && !self.joinCode.isEmpty &&
                         joined.name == listing.name && joined.project == listing.project && link.peerAddress != nil
-                } else { validJoin = inviteKey != nil ? !self.joinCode.isEmpty : joined == identity }
+                } else {
+                    validJoin = inviteKey != nil ? !self.joinCode.isEmpty :
+                        joined.memberID == identity.memberID && joined.name == identity.name &&
+                        (joined.project == identity.project || joined.project == identity.name || self.local?.projects != nil)
+                }
                 guard !self.connected, didRespond, !joined.isHost, joined.teamID == identity.teamID,
                       joined.displayName == identity.displayName, UUID(uuidString: joined.memberID) != nil,
                       TeamCheck.line(joined.project, max: 48), TeamCheck.line(joined.name, max: 24),

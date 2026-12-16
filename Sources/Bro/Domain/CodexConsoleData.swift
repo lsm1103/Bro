@@ -13,26 +13,34 @@ extension CodexService {
              "provider": role.provider.displayName, "providerID": role.provider.rawValue,
              "version": String(role.revision), "published": team.published.contains(role.id)]
         }
+        func policyData(_ policy: ProjectPolicy) -> Output {
+            ["work": policy.work.rawValue, "other": policy.other.rawValue, "files": policy.files.rawValue,
+             "personal": policy.personal.rawValue, "purpose": policy.purpose]
+        }
         let peers: [Output] = team.members.map { member in
             let entries: [Output] = member.roles.map { item in
                 let role = item.isContact ? TeamRole.contact : item
-                return ["id": TeamCoordinator.remoteID(member.id, role.id), "role": role.role,
-                        "summary": role.summary, "contact": role.isContact, "automatic": item.allowsProjectAI == true]
+                let visible = team.projects.filter { group in
+                    group.includes(member.id) && item.isPublished(in: group.id, teamID: identity?.teamID ?? "")
+                }
+                let automatic = visible.filter { (item.projectAccess?[$0.id] ?? item.allowsProjectAI) == true }
+                return ["id": team.remoteID(member.id, role.id, project: team.defaultProject), "role": role.role,
+                        "summary": role.summary, "contact": role.isContact, "automatic": automatic.contains { $0.name == team.defaultProject },
+                        "projects": visible.map(\.name), "automaticProjects": automatic.map(\.name)]
             }
             return ["id": member.id, "name": member.name, "broName": member.broName, "mine": member.id == identity?.memberID,
                     "admin": member.isHost, "online": member.online && team.connected,
-                    "paused": member.paused, "roles": entries]
+                    "paused": member.paused, "roles": entries.filter { ($0["projects"] as? [String])?.contains(team.defaultProject) == true },
+                    "projectRoles": entries]
         }
-        let policy = team.policy
-        let policyFields: Output = ["work": policy.work.rawValue, "other": policy.other.rawValue,
-                                    "files": policy.files.rawValue, "personal": policy.personal.rawValue,
-                                    "purpose": policy.purpose]
+        let policyFields = policyData(team.policy)
         let nearby: [Output] = team.nearby.map { service in
             ["id": service.id, "name": service.listing?.name ?? service.name,
              "project": service.listing?.project ?? "", "canApply": service.listing != nil]
         }
         let applications: [Output] = team.pending.map {
-            ["id": $0.id, "name": $0.name, "code": $0.code, "approved": $0.approved, "nearby": $0.nearby]
+            ["id": $0.id, "name": $0.name, "code": $0.code, "approved": $0.approved, "nearby": $0.nearby,
+             "canChooseProject": $0.canChooseProject]
         }
         let network: Output = [
             "policy": policyFields,
@@ -45,7 +53,8 @@ extension CodexService {
             "pending": applications,
             "inviteExpiry": team.inviteExpiry?.timeIntervalSince1970 ?? 0, "me": identity?.displayName ?? "",
             "admin": identity?.isHost ?? false, "id": identity?.teamID ?? "", "name": identity?.name ?? "",
-            "autoConsult": team.autoConsult, "paused": team.paused, "project": identity?.project ?? "",
+            "autoConsult": team.autoConsult, "paused": team.paused, "project": team.defaultProject,
+            "multiProject": team.local?.projects != nil || identity?.isHost == true,
             "endpoint": team.endpoint, "members": peers
         ]
         let notes: [Output] = model.documents.prefix(400).map { d in
@@ -54,10 +63,19 @@ extension CodexService {
              "shareable": desk.canShare(d), "length": d.body.count]
         }
         let projects: [Output] = model.projects.map { name in
-            let isTeam = identity?.project == name
-            return ["name": name, "team": isTeam, "members": isTeam ? peers.count : 1,
-                    "sessions": model.sessions.filter { $0.project == name }.count,
-                    "notes": model.documents.filter { $0.project == name }.count]
+            let group = team.project(name)
+            var row: Output = ["name": name, "team": group != nil, "members": group?.memberIDs.count ?? 1,
+                               "sessions": model.sessions.filter { $0.project == name }.count,
+                               "notes": model.documents.filter { $0.project == name }.count]
+            if let group {
+                row["groupID"] = group.id
+                row["memberIDs"] = group.memberIDs.sorted()
+                row["revision"] = group.revision
+                row["policy"] = policyData(team.policy(for: name))
+                row["autoConsult"] = team.automaticallyConsults(name)
+                row["published"] = team.published(in: name).sorted()
+            }
+            return row
         }
         let grants: [Output] = desk.shares.prefix(240).map { s in
             ["id": s.id, "type": "share", "title": s.title, "recipient": s.audience, "project": s.project,
@@ -146,4 +164,3 @@ extension CodexService {
         }
     }
 }
-

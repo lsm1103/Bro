@@ -65,6 +65,8 @@ final class TeamViewTests: XCTestCase {
         team.invite = "虚构的邀请"
         team.inviteExpiry = Date().addingTimeInterval(580)
         try await render(WorkspaceView(), model, "团队成员", width: 1130, height: 970, dark: true)
+        let request = MemberEditorRequest(project: owner.project, teamID: owner.teamID, original: team.project(owner.project))
+        try await render(ProjectMembersSheet(team: team, request: request).frame(width: 480, height: 360), model, "项目成员", width: 480, height: 360)
 
         let desk = team.desk
         desk.onReview = nil

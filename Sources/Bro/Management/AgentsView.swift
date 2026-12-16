@@ -87,7 +87,7 @@ struct AgentsView: View {
                     Toggle("启用", isOn: Binding(
                         get: { role.enabled },
                         set: { _ in
-                            if role.enabled && (model.team.published.contains(role.id) ||
+                            if role.enabled && (model.team.ownRoles.contains(where: { $0.id == role.id }) ||
                                 model.grants.contains(where: { $0.active && $0.recipientID == role.id })) {
                                 disabling = role
                             } else {

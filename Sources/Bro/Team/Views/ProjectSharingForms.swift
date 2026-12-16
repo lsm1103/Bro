@@ -9,9 +9,11 @@ struct ProjectPolicySheet: View {
     private let initial: ProjectPolicy
     private let teamID: String?
 
-    init(team: TeamCoordinator) {
+    private let project: String
+    init(team: TeamCoordinator, project: String? = nil) {
+        self.project = project ?? team.defaultProject
         self.team = team
-        initial = team.policy
+        initial = team.policy(for: self.project)
         teamID = team.settings?.teamID
         _draft = State(initialValue: initial)
     }
@@ -37,13 +39,13 @@ struct ProjectPolicySheet: View {
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("保存范围") {
-                    guard team.settings?.teamID == teamID, initial == team.policy else {
+                    guard team.settings?.teamID == teamID, initial == team.policy(for: project) else {
                         issue = "工作范围已变更，请关闭后重新打开。"
                         return
                     }
                     do {
                         draft.purpose = draft.purpose.trimmed
-                        try team.setPolicy(draft)
+                        try team.setPolicy(draft, project: project)
                         dismiss()
                     } catch { issue = error.localizedDescription }
                 }.buttonStyle(TeamActionStyle()).disabled(draft.purpose.count > 600)
@@ -75,11 +77,11 @@ struct ProjectShareSheet: View {
     @State private var excerpt = ""
     @State private var issue = ""
 
-    private var choices: [KnowledgeDocument] { model.documents.filter { desk.canShare($0) } }
-    private var peers: [TeamMember] { team.members.filter { $0.id != identity.memberID } }
+    private var choices: [KnowledgeDocument] { model.documents.filter { $0.project == identity.project && desk.canShare($0) } }
+    private var peers: [TeamMember] { team.participants(in: identity.project).filter { $0.id != identity.memberID } }
     private var canSend: Bool {
         selected != nil && !excerpt.trimmed.isEmpty && excerpt.trimmed.count <= 12000 &&
-        (recipient.isEmpty || peers.contains { $0.id == recipient }) && team.settings == identity
+        (recipient.isEmpty || peers.contains { $0.id == recipient }) && team.identity(for: identity.project) == identity
     }
 
     var body: some View {

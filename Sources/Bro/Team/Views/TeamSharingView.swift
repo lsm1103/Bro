@@ -15,14 +15,16 @@ struct TeamSharingView: View {
 
     private var roles: [AgentProfile] { model.agents.filter(\.isMine) }
     private var currentShares: [TeamSharedAnswer] {
-        desk.shares.filter { $0.active && $0.teamID == team.settings?.teamID }
+        desk.shares.filter { $0.active && $0.teamID == team.settings?.teamID && $0.project == model.managedProject }
     }
 
     var body: some View {
-        if let identity = team.settings {
+        if let identity = team.identity(for: model.managedProject) {
+            let policy = team.policy(for: identity.project)
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) {
                     Text("我的共享").teamPageTitle()
+                    TeamProjectPicker(team: team)
                     if team.paused { TeamPill("已暂停") }
                     Spacer(minLength: 0)
                     Button(team.paused ? "恢复接收" : "暂停接收") {
@@ -33,9 +35,9 @@ struct TeamSharingView: View {
                     .teamCaption()
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 7) {
-                        Text("\(identity.project) · \(team.policy.work.title)")
+                        Text("\(identity.project) · \(policy.work.title)")
                             .font(.system(size: 14, weight: .semibold))
-                        Text("其他项目 · \(team.policy.other.title)　未共享文件 · \(team.policy.files.title)　私人问题 · \(team.policy.personal.title)")
+                        Text("其他项目 · \(policy.other.title)　未共享文件 · \(policy.files.title)　私人问题 · \(policy.personal.title)")
                             .teamCaption()
                     }
                     Spacer(minLength: 0)
@@ -48,7 +50,7 @@ struct TeamSharingView: View {
             } message: {
                 Text("正在处理的咨询会停止。恢复后，有效共享会继续生效。")
             }
-            .sheet(isPresented: $editing) { ProjectPolicySheet(team: team) }
+            .sheet(isPresented: $editing) { ProjectPolicySheet(team: team, project: identity.project) }
             VStack(alignment: .leading, spacing: 11) {
                 HStack {
                     Text("共享的知识 · \(currentShares.count)").font(.system(size: 14, weight: .semibold))
@@ -63,7 +65,7 @@ struct TeamSharingView: View {
                     .buttonStyle(TeamActionStyle()).disabled(team.paused || !team.connected || desk.issue != nil)
                 }
                 if currentShares.isEmpty {
-                    Text(team.policy.work == .manual ? "尚未共享资料。由你直接回复同事，不会调用模型。" :
+                    Text(policy.work == .manual ? "尚未共享资料。由你直接回复同事，不会调用模型。" :
                          "尚未共享资料。AI 可讨论工作建议，涉及具体约定时会请你确认。").teamCaption()
                 }
                 ForEach(currentShares) { item in
@@ -93,7 +95,7 @@ struct TeamSharingView: View {
                       primaryButton: .destructive(Text("撤销")) { desk.revokeShare(item.id) },
                       secondaryButton: .cancel(Text("取消")))
             }
-            DisclosureGroup("可选角色 · 已发布 \(team.published.count) 个", isExpanded: $showRoles) {
+            DisclosureGroup("可选角色 · 已发布 \(team.published(in: identity.project).count) 个", isExpanded: $showRoles) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
                         Text("新发布的角色沿用上述工作范围。").teamCaption()
@@ -101,10 +103,12 @@ struct TeamSharingView: View {
                         Button("配置角色") { model.page = .agents }
                     }.padding(.vertical, 12).teamDivider()
                     ForEach(roles) { role in
-                        TeamPublishRow(team: team, role: role).padding(.vertical, 13).teamDivider()
+                        TeamPublishRow(team: team, role: role, project: identity.project).padding(.vertical, 13).teamDivider()
                     }
                 }
             }
+        } else if team.settings != nil {
+            Text("还没有协作项目。请在项目旁的「…」中选择成员，或联系团队管理员。").teamCaption()
         }
         if !desk.rules.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
@@ -117,7 +121,7 @@ struct TeamSharingView: View {
 
     private func rules(at now: Date) -> some View {
         let current = desk.rules.filter {
-            $0.teamID == team.settings?.teamID && $0.expiresAt > now && $0.active
+            $0.teamID == team.settings?.teamID && $0.project == model.managedProject && $0.expiresAt > now && $0.active
         }
         let ids = Set(current.map(\.id))
         let others = desk.rules.filter { !ids.contains($0.id) }
@@ -144,11 +148,12 @@ private struct TeamPublishRow: View {
     @EnvironmentObject private var model: WorkspaceModel
     @ObservedObject var team: TeamCoordinator
     let role: AgentProfile
+    let project: String
     @State private var confirming: AgentProfile?
     @State private var removing = false
 
     var body: some View {
-        let published = team.published.contains(role.id)
+        let published = team.published(in: project).contains(role.id)
         HStack(spacing: 10) {
             DeskAvatar(agent: role, size: 30)
             VStack(alignment: .leading, spacing: 5) {
@@ -169,7 +174,7 @@ private struct TeamPublishRow: View {
             .accessibilityLabel((published ? "下架" : "发布") + role.role)
         }
         .font(.system(size: 13))
-        .alert("发布到「\(team.settings?.name ?? "")」？", isPresented: Binding(
+        .alert("发布到「\(project)」？", isPresented: Binding(
             get: { confirming != nil }, set: { if !$0 { confirming = nil } }
         ), presenting: confirming) { snapshot in
             Button("确认发布") {
@@ -177,7 +182,7 @@ private struct TeamPublishRow: View {
                     model.announce("角色已变化，请重新核对")
                     return
                 }
-                team.publish(snapshot.id, enabled: true, projectScope: true)
+                team.publish(snapshot.id, enabled: true, projectScope: true, project: project)
             }
             Button("取消", role: .cancel) {}
         } message: { snapshot in
@@ -185,7 +190,7 @@ private struct TeamPublishRow: View {
             Text("同事将看到以下内容\n\n\(team.settings?.displayName ?? "") · \(snapshot.role.trimmed)\n\(summary.isEmpty ? "（无简介）" : summary)\n\n按当前项目问答范围接收问题。不会发布工作原则或工具配置。")
         }
         .confirmationDialog("下架「\(role.role)」？", isPresented: $removing, titleVisibility: .visible) {
-            Button("下架并撤销相关授权", role: .destructive) { team.publish(role.id, enabled: false) }
+            Button("下架并撤销相关授权", role: .destructive) { team.publish(role.id, enabled: false, project: project) }
             Button("取消", role: .cancel) {}
         } message: { Text("同事将无法再单独咨询此角色，仍可以直接问你项目问题。") }
     }

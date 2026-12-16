@@ -166,7 +166,7 @@ private struct NoteLine: View {
             .buttonStyle(DeskButtonStyle())
             .accessibilityHint("查看或编辑知识")
             HStack(spacing: 2) {
-                if !model.isDemo, let identity = model.team.settings, document.project == identity.project {
+                if !model.isDemo, let identity = model.team.identity(for: document.project) {
                     TeamNoteButton(team: model.team, desk: model.team.desk, identity: identity, document: document)
                 }
                 if document.sourceSessionID != nil {

@@ -121,7 +121,7 @@ struct DeskComposer: View {
                 .buttonStyle(DeskButtonStyle())
                 .help("查看共享授权")
                 Spacer(minLength: 0)
-                Label(model.session.project, systemImage: "folder")
+                Label(model.session.project.isEmpty ? "尚未选择项目" : model.session.project, systemImage: "folder")
                     .font(.system(size: 12))
                     .foregroundStyle(DeskPalette.dim)
                     .lineLimit(1)

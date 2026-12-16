@@ -34,7 +34,7 @@ extension WorkspaceModel {
         let primaryChanged = asPrimary && role.isMine && role.enabled && role.id != primary.id
         if primaryChanged { settings.primaryID = role.id }
         guard role.id != settings.primaryID || role.enabled else { errorMessage = "请先指定另一个主 Agent。"; return }
-        var updated = allSessions
+        var updated = savedSessions + settings.editors
         for i in updated.indices {
             if !role.enabled {
                 updated[i].targetIDs.removeAll { $0 == role.id }
@@ -48,18 +48,21 @@ extension WorkspaceModel {
                 updated[i].participantIDs.insert(role.id, at: 0)
             }
         }
+        let editorChanges = Array(updated.dropFirst(savedSessions.count))
+        settings.drafts = editorChanges.isEmpty ? nil : editorChanges
+        updated = Array(updated.prefix(savedSessions.count))
         let newGrants = changing ? revoking(grants, reason: "角色配置已更改") { $0.recipientID == role.id } : grants
         guard perform({
             try store.transaction {
                 try store.put(role, in: .agents, id: role.id)
                 try store.put(settings, in: .settings, id: FirstRun.settingsID)
-                for (old, new) in zip(allSessions, updated) where old != new { try store.put(new, in: .sessions, id: new.id) }
+                for (old, new) in zip(savedSessions, updated) where old != new { try store.put(new, in: .sessions, id: new.id) }
                 try saveChangedGrants(newGrants)
             }
         }) else { return }
         if let idx = agents.firstIndex(where: { $0.id == role.id }) { agents[idx] = role } else { agents.append(role) }
         prefs = settings
-        allSessions = updated
+        savedSessions = updated
         let removed = newGrants != grants
         grants = newGrants
         panel = nil
