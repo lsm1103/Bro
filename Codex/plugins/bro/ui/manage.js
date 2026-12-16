@@ -138,7 +138,7 @@ window.broConsole=(()=>{
     const sheet=modal("分享布洛插件",stack(
       text("把这句话发给同事，让对方粘贴到 Codex、Claude Code 或 Antigravity 的对话里。"),
       field("安装说明",box,"只包含公开安装说明，不含你的身份、项目或邀请码。"),
-      muted("安装后首次添加联系人时核对一次六位码。之后邀请加入项目，对方点「接受邀请」即可。")
+      muted("安装后可以从「附近的人」添加并核对号码。找不到人时，私下发八位邀请码，对方输入后你点同意即可。")
     ),[strong("复制安装说明",async()=>{
       try{
         await navigator.clipboard.writeText(line);
@@ -181,7 +181,7 @@ window.broConsole=(()=>{
     const main=el("section","grow pane");
     if(t.issue)main.append(el("div","warning",t.issue));
     if(!t.ready&&pageKey!=="agents")main.append(el("div","nudge",lead("还没有设置名字","保存后可以在局域网添加联系人。"),action("去设置",()=>choose("agents"))));
-    if(d.requests.length&&pageKey!=="team")main.append(el("div","nudge",lead("有待核对的联系人","请与对方核对六位号码。"),action("查看",()=>choose("team"))));
+    if(d.requests.length&&pageKey!=="team")main.append(el("div","nudge",lead("有联系人申请","查看申请人和处理进度。"),action("查看",()=>choose("team"))));
     if(waiting&&pageKey!=="projects")main.append(el("div","nudge",lead("你收到了项目邀请","确认后才会加入项目。"),action("查看",()=>choose("projects"))));
     const fns={team:contactsPage,projects:projectPage,agents:profilePage,knowledge:notePage,grants:grantPage,audit:auditPage,settings:settingsPage};
     fns[pageKey](main);
@@ -312,6 +312,32 @@ window.broConsole=(()=>{
        !m.bound?text("等待旧版联系人升级并重新连接。"):null),
        [...(m.bound?[danger("解除绑定",unbind)]:[]),action("个人授权",()=>{close();choose("grants","personal")})],"关闭");
   }
+  function codeForm(){
+    const input=entry("8 位数字","",12);
+    input.inputMode="numeric";
+    const submit=()=>{
+      const code=input.value.replace(/[ -]/g,"");
+      if(!/^[0-9]{8}$/.test(code))return error("请输入八位数字邀请码。");
+      change("useCode",{code});
+    };
+    input.addEventListener("keydown",e=>{if(e.key==="Enter")submit()});
+    modal("输入邀请码",field("对方发来的邀请码",input,"同一局域网内使用。发送你的名字和布洛名，等对方同意后添加为联系人。"),[strong("申请添加",submit)]);
+  }
+  function invitePanel(invite){
+    const cancel=danger(invite.searching?"取消申请":"作废",()=>change("cancelCode"));
+    if(invite.searching)return spread(lead("正在查找邀请…","请保持双方的布洛在线。"),cancel);
+    if(invite.digits){
+      const code=invite.digits;
+      const copy=async()=>{
+        try{await navigator.clipboard.writeText(code);notify("已复制邀请码")}
+        catch{const box=entry("",code);box.readOnly=true;modal("按 ⌘C 复制邀请码",box,[],"关闭");box.select()}
+      };
+      return stack(spread(el("span","digits",code.slice(0,4)+" "+code.slice(4)),row(action("复制邀请码",copy,"copy"),cancel)),
+        text("仅发给对方，"+asDate(invite.expires)+" 前有效，限一次。收到申请后点同意即可添加联系人，不会自动加入项目。"));
+    }
+    return spread(lead("附近找不到人？","同一局域网内可以用八位邀请码添加联系人，隐身时也能用。"),
+      row(action("生成邀请码",()=>change("makeCode"),"plus"),action("输入邀请码",codeForm)));
+  }
   function contactsPage(n){
     const t=data.profile;
     heading(n,"添加联系人后可以直接提问。项目成员之间也可以通过共同项目提问。",
@@ -320,6 +346,13 @@ window.broConsole=(()=>{
     if(!t.running)n.append(el("div","nudge",lead("当前未连接","项目和个人授权都保留在本机。"),strong("开始连接",()=>change("network",{enabled:true}))));
     if(t.migrating)n.append(el("div","hint","旧版配对已保留。请让原来的联系人也升级到 0.8.1 或更新版本，在同一局域网打开布洛以完成连接。"));
     for(const q of data.requests){
+      if(q.viaCode){
+        n.append(el("section","policy",spread(lead(q.person.name+" · "+q.person.broName,
+          q.incoming?"对方使用了你的邀请码。确认是你邀请的人后，同意添加为联系人。":"已发送申请，等待对方同意。"),
+          row(danger(q.incoming?"拒绝":"取消申请",()=>change("refuse",{id:q.id})),
+            q.incoming&&!q.confirmed?strong("同意",()=>change("approveCode",{id:q.id})):null))));
+        continue;
+      }
       const code=el("span","digits",q.code);
       n.append(el("section","policy",spread(lead(q.person.name+" · "+q.person.broName,
         q.confirmed?"已确认，等待对方确认。":"首次绑定请核对六位码，一致后确认。以后邀请加入项目无需再核对。"),code),
@@ -333,6 +366,7 @@ window.broConsole=(()=>{
         action("添加联系人",()=>change("bind",{id:m.id},"已申请，请和对方核对号码。"),"plus")));
       if(!people.length)nearby.append(text("请让对方在同一局域网开启「允许附近的人发现我」。你可以保持隐身。"));
       n.append(nearby);
+      if(data.shortInvite&&!data.requests.some(q=>q.viaCode))n.append(el("section","policy",invitePanel(data.shortInvite)));
     }
     n.append(el("h2","list-heading","已绑定的联系人"));
     listing(n,data.contacts,m=>el("article","item",avatar(m.name,m.id),

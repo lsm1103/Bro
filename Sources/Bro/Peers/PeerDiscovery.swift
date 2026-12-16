@@ -195,6 +195,8 @@ extension PeerNetwork {
         let host = listener
         listener = nil
         running = false
+        codeInvitation = nil
+        codeSearch = nil
         port = 0
         browser?.stop()
         browser = nil
@@ -305,6 +307,7 @@ extension PeerNetwork {
                 _ = session.send(.ping)
             }
         }
+        expireCodes(now)
         expireQueries(at: now)
         reconnect()
     }

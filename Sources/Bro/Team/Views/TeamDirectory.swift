@@ -9,6 +9,9 @@ struct PeopleView: View {
     @State private var prompt: Prompt?
     @State private var initialized = false
 
+    @State private var enteringCode = false
+    @State private var shortCode = ""
+
     private enum Area { case contacts, nearby, requests }
     private enum Prompt: Identifiable {
         case check(PeerBinding)
@@ -38,6 +41,9 @@ struct PeopleView: View {
                 } else {
                     BroNetworkBanner(bro: bro)
                     navigation
+                    if bro.network.running && !bro.network.requests.contains(where: { $0.viaCode }) {
+                        codePanel
+                    }
                     switch tab {
                     case .contacts: contacts
                     case .nearby: discovery
@@ -51,6 +57,13 @@ struct PeopleView: View {
             initialized = true
             if !bro.network.requests.isEmpty { tab = .requests }
             else if bro.contacts.isEmpty { tab = .nearby }
+        }
+        .onChange(of: bro.network.requests.map(\.id)) { _, _ in
+            if bro.network.requests.contains(where: { $0.viaCode }) {
+                tab = .requests
+                enteringCode = false
+                shortCode = ""
+            }
         }
         .onChange(of: bro.ready) { _, ready in if ready { tab = .nearby } }
         .onChange(of: bro.contacts.map(\.id)) { before, after in
@@ -81,6 +94,51 @@ struct PeopleView: View {
                       },
                       secondaryButton: .cancel(Text("取消")))
             }
+        }
+    }
+
+    private var codePanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let invite = bro.network.codeInvitation {
+                HStack {
+                    Text(verbatim: invite.digits).font(.title2.monospacedDigit()).textSelection(.enabled)
+                    Spacer()
+                    Button("复制邀请码") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(invite.digits, forType: .string)
+                        model.announce("已复制邀请码")
+                    }
+                    Button("作废") { _ = model.perform { try bro.manage("cancelCode") } }
+                }
+                Text("仅发给对方，\(invite.expiry.formatted(date: .omitted, time: .standard)) 前有效，限一次。收到申请后点同意即可添加联系人，不会自动加入项目。").teamCaption()
+            } else if bro.network.codeSearch != nil {
+                HStack {
+                    Text("正在查找邀请…")
+                    Spacer()
+                    Button("取消申请") { _ = model.perform { try bro.manage("cancelCode") } }
+                }
+            } else if enteringCode {
+                HStack {
+                    TextField("八位数字邀请码", text: $shortCode).onSubmit(submitCode)
+                    Button("取消") { enteringCode = false; shortCode = "" }
+                    Button("申请添加", action: submitCode)
+                }
+                Text("发送你的名字和布洛名，等对方同意后添加为联系人。").teamCaption()
+            } else {
+                HStack {
+                    Text("附近找不到人？同一局域网内可用邀请码。").teamCaption()
+                    Spacer()
+                    Button("生成邀请码") { _ = model.perform { try bro.manage("makeCode") } }
+                    Button("输入邀请码") { enteringCode = true }
+                }
+            }
+        }.padding(12).background(DeskPalette.rail, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func submitCode() {
+        if model.perform({ try bro.manage("useCode", ["code": shortCode]) }) {
+            shortCode = ""
+            enteringCode = false
         }
     }
 
@@ -181,7 +239,9 @@ struct PeopleView: View {
                 }
             }.frame(minHeight: 235)
         } else {
-            Text("先和对方核对两边的号码。名称相同也可能是不同的人，号码不一致请拒绝。").teamCaption()
+            if bro.network.requests.contains(where: { !$0.viaCode }) {
+                Text("通过附近的人添加时，请先和对方核对两边的号码。").teamCaption()
+            }
             ForEach(bro.network.requests, id: \.id) { request in
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 12) {
@@ -191,18 +251,28 @@ struct PeopleView: View {
                             Text(request.incoming ? "希望与你绑定" : "你发出的申请").teamCaption()
                         }
                         Spacer()
-                        Text(verbatim: request.code).font(.system(size: 21, weight: .medium, design: .monospaced))
-                            .tracking(2).textSelection(.enabled)
-                            .accessibilityLabel("核对号码 \(request.code)")
+                        if request.viaCode {
+                            Text(request.person.broName).teamCaption()
+                        } else {
+                            Text(verbatim: request.code).font(.system(size: 21, weight: .medium, design: .monospaced))
+                                .tracking(2).textSelection(.enabled)
+                                .accessibilityLabel("核对号码 \(request.code)")
+                        }
                     }
                     HStack(spacing: 10) {
-                        if request.confirmed { Text("你已确认，正在等对方确认。").teamCaption() }
+                        if request.viaCode {
+                            Text(request.incoming ? "对方使用了你的邀请码，请确认是你邀请的人。" : "已发送申请，等待对方同意。").teamCaption()
+                        } else if request.confirmed { Text("你已确认，正在等对方确认。").teamCaption() }
                         else if request.code.isEmpty { Text("正在建立连接…").teamCaption() }
                         Spacer()
                         Button(request.incoming ? "拒绝" : "取消申请", role: .destructive) {
                             _ = model.perform { try bro.manage("refuse", ["id": request.id]) }
                         }
-                        if !request.confirmed {
+                        if request.viaCode && request.incoming && !request.confirmed {
+                            Button("同意") {
+                                _ = model.perform { try bro.manage("approveCode", ["id": request.id]) }
+                            }.buttonStyle(TeamActionStyle())
+                        } else if !request.viaCode && !request.confirmed {
                             Button("核对并确认") {
                                 prompt = .check(request)
                             }.buttonStyle(TeamActionStyle()).disabled(request.code.isEmpty)

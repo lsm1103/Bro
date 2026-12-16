@@ -80,6 +80,18 @@ class ProtocolTest(unittest.TestCase):
         for view in ("answer", "thread", "workspace"):
             self.assertNotIn("bro_manage",bro.render(view,local=True))
 
+    def test_invitation_stays_in_private_ui(self):
+        state = {"shortInvite": {"digits": "01234567"}}
+        for op, fields in [("makeCode", {}), ("cancelCode", {}), ("useCode", {"code": "01234567"}),
+                           ("approveCode", {"id": "申请"})]:
+            with patch.object(bro, "bridge", return_value=state) as mock:
+                args = {"op": op, "fields": fields, "context": "测试管理页"}
+                item = bro.invoke({"name": "bro_manage", "arguments": dict(args, workspace="personal")})
+                self.assertEqual(mock.call_args[0][0]["control"], args)
+                self.assertEqual(item["_meta"]["bro"], state)
+                self.assertNotIn("01234567", str(item["content"]))
+                self.assertNotIn("structuredContent", item)
+
     def test_management_cannot_be_smuggled_in_a_chat_call(self):
         for name, args in [
              ("bro_status",{"control":{"op":"share"}}),

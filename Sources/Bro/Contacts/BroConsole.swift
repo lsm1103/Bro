@@ -84,7 +84,7 @@ extension CodexService {
              "members": bro.recipients(field).sorted()]
         }
         let requests: [Output] = live.requests.map { q in
-            ["id": q.id, "person": person(q.person), "code": q.code, "incoming": q.incoming, "confirmed": q.confirmed]
+            ["id": q.id, "person": person(q.person), "code": q.code, "incoming": q.incoming, "confirmed": q.confirmed, "viaCode": q.viaCode]
         }
         let invitations: [Output] = live.invitations.map { q in
             ["id": q.id, "person": person(q.person), "project": q.project, "incoming": q.incoming, "projectID": q.projectID]
@@ -111,6 +111,9 @@ extension CodexService {
             "consoleVersion": 8, "managed": true, "workspace": "personal", "context": consoleContext,
             "profile": profile, "personalFields": permissions, "projects": projects, "roles": [Output](),
             "contacts": bro.contacts.map { person($0) }, "nearby": live.nearby.map { person($0) },
+            "shortInvite": ["digits": live.codeInvitation?.digits ?? "",
+                            "expires": live.codeInvitation?.expiry.timeIntervalSince1970 ?? 0,
+                            "searching": live.codeSearch != nil] as Output,
             "invitations": invitations, "requests": requests, "update": model.updates.info
         ]
     }

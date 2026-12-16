@@ -4,7 +4,11 @@ import Foundation
 @MainActor
 final class PeerConnection {
     let channel: LANChannel
-    let target: PeerEndpoint?
+    var target: PeerEndpoint?
+    var codePin: String?
+    var codeAuth: CodeAuthenticator?
+    var codeTicket: String?
+    var checkingCode = false
     var incoming: Bool { target == nil }
     var personID: String? { remote?.person.id ?? target?.person.id }
     var id: String { channel.id.uuidString }
@@ -56,6 +60,20 @@ extension PeerNetwork {
     }
 
     func confirmBinding(_ requestID: String, code: String) throws {
+        guard requests.contains(where: { $0.id == requestID && !$0.viaCode }) else {
+            throw Issue.message("请重新打开申请。")
+        }
+        try acceptBinding(requestID, code: code)
+    }
+
+    func approveCode(_ requestID: String) throws {
+        guard requests.contains(where: { $0.id == requestID && $0.incoming && $0.viaCode }) else {
+            throw Issue.message("邀请码申请不存在或已过期。")
+        }
+        try acceptBinding(requestID, code: "")
+    }
+
+    private func acceptBinding(_ requestID: String, code: String) throws {
         guard let row = requests.firstIndex(where: { $0.id == requestID }),
               requests[row].code == code, !requests[row].confirmed,
               let connection = sessions.values.first(where: { $0.id == requestID && !$0.active }),
@@ -144,6 +162,10 @@ extension PeerNetwork {
         } else if let id = link.personID, !link.incoming && !link.pairing && direct[id] == nil {
             backoff(id)
         }
+        if link.codeTicket != nil && !link.active && !link.incoming && link.codePin == nil {
+            link.pairing = false
+            if codeSearch?.attempt == link.id { codeSearch?.attempt = nil }
+        }
         if link.pairing && !link.active && issue.isEmpty { issue = "绑定连接已关闭，请确认对方仍在附近。" }
         changed()
     }
@@ -152,10 +174,30 @@ extension PeerNetwork {
         let invalid = Issue.message("设备身份或连接状态不一致。")
         if !link.active {
             guard link.expiry > Date(), let mine = card, let identity else { throw invalid }
+            guard !link.checkingCode else { throw invalid }
             switch frame {
+            case let .codeProof(ticket, pin, random, tag):
+                try verifyCode(link, ticket: ticket, pin: pin, random: random, tag: tag)
+            case let .codeAccepted(person, tag):
+                guard !link.incoming, let auth = link.codeAuth, let target = link.target,
+                      let nonce = link.challenge, let commitment = link.commitment,
+                      person.valid, person.id != me.id, auth.accepts(tag, person: person),
+                      ledger?.links[person.id].map({ $0.card.pin == target.pin }) ?? true,
+                      bindingID(person.id) == nil, ledger?.reserved(person.id) == false,
+                      codeSearch?.attempt == link.id else { throw invalid }
+                link.codeAuth = nil
+                link.codePin = target.pin
+                link.target = PeerEndpoint(PeerCard(person: person, pin: target.pin, address: target.savedCard?.address ?? "", port: target.savedCard?.port ?? 0))
+                link.challenge = nil
+                codeSearch = nil
+                try receive(.challenge(nonce, commitment), on: link)
             case .challenge(let nonce, let commitment):
                 guard let target = link.target, link.signature == nil, nonce.count == 32,
                       commitment.count == 32, target.person.id != me.id else { throw invalid }
+                if link.codeTicket != nil && link.codePin == nil {
+                    try proveCode(link, nonce: nonce, commitment: commitment)
+                    return
+                }
                 let transcript = PeerProof.transcript(nonce, target: target.person.id, pin: target.pin,
                                                       sender: me, port: mine.port, pairing: link.pairing)
                 let proof = try identity.proof(for: transcript)
@@ -173,10 +215,11 @@ extension PeerNetwork {
                 let peer = PeerCard(person: proof.person, pin: proof.pin, address: address, port: proof.port)
                 guard peer.valid, !loopbackOnly || address == "127.0.0.1" else { throw invalid }
                 if proof.pairing {
-                    guard visible, requests.count < 10, bindingID(peer.person.id) == nil,
+                    guard (link.codePin.map { $0 == peer.pin } ?? visible), requests.count < 10, bindingID(peer.person.id) == nil,
                           ledger?.reserved(peer.person.id) == false,
                           ledger?.links[peer.person.id].map({ $0.card.pin == peer.pin }) ?? true else { throw invalid }
                 } else {
+                    guard link.codePin == nil else { throw invalid }
                     if ledger?.uses(peer.person.id) != true, let intro = proof.introduction {
                         try commit(announce: false) { state in
                             guard state.projects.contains(where: { $0.id == intro.body.project.id }),
@@ -267,8 +310,11 @@ extension PeerNetwork {
         }
         link.expiry = Date().addingTimeInterval(120)
         link.pairingToken = Self.token(for: Data("bro-bind-8\n".utf8) + salt + proof)
-        requests.append(.init(id: link.id, person: peer.person, code: TeamClaim.checkCode(salt: salt, proof: proof),
-                              incoming: link.incoming, confirmed: false))
+        let viaCode = link.codePin != nil
+        requests.append(.init(id: link.id, person: peer.person,
+                              code: viaCode ? "" : TeamClaim.checkCode(salt: salt, proof: proof),
+                              incoming: link.incoming, confirmed: false, viaCode: viaCode))
+        if viaCode && !link.incoming { try acceptBinding(link.id, code: "") }
         changed()
     }
 

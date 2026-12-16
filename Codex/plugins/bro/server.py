@@ -97,7 +97,7 @@ ASK = dict(BASE, project=string("共同的项目名。直问绑定联系人时�
 LINK = obj({"from": string("来源角色编号"), "to": string("接收角色编号"), "quote": string("原答复的连续片段", 240)},
            "from", "to", "quote")
 CONTROL_FIELDS = {k: {"type": "string", "maxLength": n, "minLength":0} for k, n in {
-    "id":200,"name":96,"display":96,"address":280,"kind":36,"version":128,"code":6,"previous":64,
+    "id":200,"name":96,"display":96,"address":280,"kind":36,"version":128,"code":12,"previous":64,
     "broName":96,"visibility":16,"members":12000,"revision":40,"groupID":40,
     "audience":16,"visible":5,"value":4000,
     "project":160,"confirmation":96,"confirmed":5,"enabled":5,"primary":5,"title":180,
@@ -119,6 +119,7 @@ TOOLS = [
     tool("bro_inspect", "布洛页面详情", "仅供用户在布洛管理页查看资料和记录。", control_schema("state","detail"), private=True),
     tool("bro_manage", "管理我的布洛", "仅由用户在布洛管理页点击操作。", control_schema(
         "connect","disconnect","project","saveNote","deleteNote","agent","index","create","discover","join",
+        "makeCode","useCode","cancelCode","approveCode",
         "profile","personal","bind","confirm","refuse","unbind","invite","accept","decline","withdraw","removeMember","update",
         "applyNearby","confirmNearby","visibility","broName","projectMembers","stopProject","leaveProject",
         "cancelJoin","copyInvite","cancelInvite","decide","remove","leave","network","pause","auto","publish",
