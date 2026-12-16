@@ -138,7 +138,7 @@ final class TeamAnswerDesk: ObservableObject {
             reply(.init(status: .denied))
             return
         }
-        if model.team.usesProjectPolicy(inquiry.roleID) { return receiveDirect(inquiry, model: model, reply: reply) }
+        if model.team.usesProjectPolicy(inquiry.roleID, project: inquiry.project) { return receiveDirect(inquiry, model: model, reply: reply) }
         guard let role = model.agents.first(where: { $0.id == inquiry.roleID && $0.enabled && $0.isMine }) else {
             reply(.init(status: .denied))
             return
@@ -280,7 +280,7 @@ final class TeamAnswerDesk: ObservableObject {
               let record = inbox.first(where: { $0.id == id }), record.finishedAt == nil,
               record.expiresAt > Date() else { return nil }
         if let applied = record.projectPolicy {
-            guard model.team.policy == applied, model.team.usesProjectPolicy(record.roleID),
+            guard model.team.policy(for: record.project) == applied, model.team.usesProjectPolicy(record.roleID, project: record.project),
                   mayAnswer(record.teamID, record.project, record.requesterID, record.roleID),
                   model.team.members.contains(where: { $0.id == record.requesterID && $0.online }),
                   let agent = model.agents.first(where: { $0.id == record.speakerID && $0.enabled && $0.isMine }),
@@ -477,8 +477,8 @@ final class TeamAnswerDesk: ObservableObject {
 
 extension TeamAnswerDesk {
     func canShare(_ document: KnowledgeDocument) -> Bool {
-        guard let model = owner, let identity = model.team.settings else { return false }
-        return document.project == identity.project && Self.localDocument(document, model: model)
+        guard let model = owner, model.team.project(document.project) != nil else { return false }
+        return Self.localDocument(document, model: model)
     }
 
     @discardableResult
@@ -499,7 +499,7 @@ extension TeamAnswerDesk {
         }
         let audience: String
         if let recipient {
-            guard let user = model.team.members.first(where: { $0.id == recipient && $0.id != identity.memberID }) else {
+            guard let user = model.team.participants(in: doc.project).first(where: { $0.id == recipient && $0.id != identity.memberID }) else {
                 throw BroError.message("这位同事已经不在团队中。")
             }
             audience = user.name
@@ -518,7 +518,7 @@ extension TeamAnswerDesk {
         guard !shares.contains(where: { $0.id != previousID && $0.active && $0.teamID == identity.teamID &&
             $0.documentID == doc.id && (recipient == nil || $0.memberID == nil || $0.memberID == recipient)
         }) else { throw BroError.message("这份知识已有重叠的共享范围。请先撤销旧共享，再调整范围。") }
-        let item = TeamSharedAnswer(id: UUID().uuidString, teamID: identity.teamID, project: identity.project,
+        let item = TeamSharedAnswer(id: UUID().uuidString, teamID: identity.teamID, project: doc.project,
                                     memberID: recipient, audience: audience, documentID: doc.id, title: doc.title,
                                     version: version, excerpt: value, createdAt: Date())
         try model.store.transaction {
@@ -581,7 +581,7 @@ extension TeamAnswerDesk {
               let agent = q.roleID == TeamRole.contactID ? model.primary : model.agent(q.roleID),
               agent.isMine, agent.enabled else { reply(.init(status: .unavailable)); return }
         let now = Date()
-        let policy = model.team.policy
+        let policy = model.team.policy(for: q.project)
         var entry = TeamIncomingRecord(id: q.id, teamID: q.teamID, project: q.project,
                                        requesterID: q.requesterID, requesterName: q.requesterName,
                                        roleID: q.roleID, roleLabel: q.roleID == TeamRole.contactID ? TeamRole.contact.role : agent.role,

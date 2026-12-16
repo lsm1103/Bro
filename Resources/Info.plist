@@ -9,9 +9,9 @@
   <key>CFBundleIdentifier</key>
   <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
   <key>CFBundleVersion</key>
-  <string>8</string>
+  <string>9</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.6.0</string>
+  <string>0.7.0</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>布洛在同一局域网内发现或展示项目组，双方确认入组后传递获准的咨询与答复。</string>
   <key>NSBonjourServices</key>

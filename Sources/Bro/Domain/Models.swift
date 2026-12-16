@@ -104,6 +104,14 @@ struct ChatSession: Identifiable, Codable, Hashable {
     var codexKey: String?
     var codexScope: String?
     var pluginHost: ACPProvider?
+
+    var displayTitle: String {
+        title == "新会话" && !draft.trimmed.isEmpty ? draft.trimmed.singleLine.shortened(32) : title
+    }
+
+    var blankEditor: Bool {
+        codexKey == nil && codexScope == nil && pluginHost == nil && title == "新会话" && draft.trimmed.isEmpty && !archived
+    }
 }
 
 enum MessageKind: String, Codable, Hashable {
@@ -140,6 +148,17 @@ struct Preferences: Codable {
     var schema = 1
     var codexManagement: Bool?
     var otherPlugins: Set<ACPProvider>?
+
+    // 未发送的文字与编辑器选择单独保存，不进入会话表。只有当前编辑器可以为空。
+    var drafts: [ChatSession]?
+    var editors: [ChatSession] { drafts ?? [] }
+
+    mutating func select(_ session: ChatSession, saved: Bool) {
+        currentID = session.id
+        var items = editors.filter { !$0.blankEditor && $0.id != session.id }
+        if !saved { items.append(session) }
+        drafts = items.isEmpty ? nil : items
+    }
 }
 
 enum GrantSource: String, Codable, Hashable {

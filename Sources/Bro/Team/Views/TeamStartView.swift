@@ -25,7 +25,14 @@ struct TeamStartView: View {
     }
 
     var body: some View {
-        content.onDisappear { if team.browsing { team.stopBrowsing() } }
+        content.onAppear {
+            if let selected = model.memberProject, action == nil && !team.busy {
+                project = selected
+                model.memberProject = nil
+                action = .create
+                team.stopBrowsing()
+            }
+        }.onDisappear { if team.browsing { team.stopBrowsing() } }
     }
 
     @ViewBuilder private var content: some View {
@@ -113,7 +120,7 @@ struct TeamStartView: View {
                 }
                 choice("创建项目组", "这台 Mac 负责接收申请、管理成员和转发咨询。", icon: "server.rack") {
                     team.stopBrowsing()
-                    project = model.session.project
+                    project = model.memberProject ?? model.session.project
                     action = .create
                 }
             }
@@ -162,7 +169,7 @@ struct TeamStartView: View {
                         }.fixedSize()
                     }
                 }
-                Text("本次内测每个团队使用一个项目。选择已有项目不会分享其中的历史内容。")
+                Text("这是首个协作项目。其他项目可单独勾选成员，历史对话不会自动共享。")
                     .teamCaption().padding(.leading, 84)
             }
             Picker("附近可见", selection: $visibility) {

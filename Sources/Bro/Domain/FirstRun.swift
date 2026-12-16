@@ -13,12 +13,11 @@ enum FirstRun {
         let preferred = initialProvider ?? ACPProvider.allCases.first { ACPClient.resolvedExecutable(for: $0.configuration) != nil } ?? .codex
         let primary = AgentProfile.create(for: owner, provider: preferred, role: "工作助手", summary: "理解当前任务，必要时咨询其他角色，整理结论和分歧。")
         let session = ChatSession(project: "我的项目", participantIDs: [primary.id])
-        let prefs = Preferences(primaryID: primary.id, currentID: session.id)
+        let prefs = Preferences(primaryID: primary.id, currentID: session.id, drafts: [session])
         try store.transaction {
             try store.put(owner, in: .members, id: owner.id)
             try store.put(primary, in: .agents, id: primary.id)
             try store.put(ProjectRecord(name: session.project), in: .projects, id: session.project)
-            try store.put(session, in: .sessions, id: session.id)
             try store.put(prefs, in: .settings, id: settingsID)
         }
         return prefs

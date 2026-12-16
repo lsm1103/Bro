@@ -98,6 +98,12 @@ extension CodexService {
             return ProjectPolicy(work: work)
         }
         func chosenName() throws -> String { try input.text("broName", max: 24, optional: true) }
+        func scope() throws -> String {
+            let name = input.fields["project"] ?? team.defaultProject
+            guard let group = team.project(name), input.fields["revision"].map({ $0 == group.revision }) ?? true
+            else { throw staleConsole }
+            return name
+        }
         switch input.op {
         case "create":
             guard team.local == nil, !team.busy,
@@ -105,6 +111,22 @@ extension CodexService {
             team.create(name: try input.text("name", max: 24), project: try input.text("project", max: 48),
                         displayName: try input.text("display", max: 24), policy: try initialPolicy(),
                         broName: try chosenName(), visibility: visibility)
+        case "projectMembers":
+            let name = try input.text("project", max: 48)
+            let version = try input.text("revision", max: 40, optional: true)
+            let raw = try input.text("members", max: 600, optional: true)
+            let ids = raw.isEmpty ? [] : raw.components(separatedBy: ",")
+            guard admin, try input.flag("confirmed"), input.fields["revision"] != nil,
+                  input.fields["members"] != nil, Set(ids).count == ids.count,
+                  ids.allSatisfy({ UUID(uuidString: $0) != nil }) else { throw staleConsole }
+            try team.setMembers(Set(ids), in: name, revision: version.isEmpty ? nil : version)
+        case "stopProject":
+            guard admin, try input.flag("confirmed") else { throw staleConsole }
+            try team.setMembers([], in: input.text("project", max: 48),
+                                revision: input.text("revision", max: 40), ending: true)
+        case "leaveProject":
+            guard try input.flag("confirmed") else { throw staleConsole }
+            try team.leaveProject(scope(), revision: input.text("revision", max: 40))
         case "visibility":
             guard id == team.settings?.teamID, team.settings?.isHost == true,
                   let visibility = GroupVisibility(rawValue: try input.text("visibility")) else { throw staleConsole }
@@ -154,7 +176,13 @@ extension CodexService {
             guard admin, let request = team.pending.first(where: { $0.id == id }) else { throw staleConsole }
             let approve = try input.flag()
             if approve, input.fields["code"] != request.code { throw BroError.message("核对号码不一致，请联系申请人。") }
-            team.decide(id, approve: approve)
+            let choice = input.fields["groupID"]
+            if approve, let choice {
+                guard request.canChooseProject, choice.isEmpty || team.projects.contains(where: { $0.id == choice }) else {
+                    throw staleConsole
+                }
+            }
+            team.decide(id, approve: approve, projectID: choice)
         case "remove":
             guard admin, team.members.contains(where: { !$0.isHost && $0.id == id }),
                   try input.flag("confirmed") else { throw staleConsole }
@@ -173,18 +201,18 @@ extension CodexService {
             team.setPaused(try input.flag())
         case "auto":
             guard team.local != nil else { throw staleConsole }
-            team.setAutoConsult(try input.flag())
+            team.setAutoConsult(try input.flag(), project: try scope())
         case "policy":
             guard let work = ProjectPolicy.Work(rawValue: try input.text("work")),
                   let other = ProjectPolicy.Boundary(rawValue: try input.text("other")),
                   let files = ProjectPolicy.Boundary(rawValue: try input.text("files")),
                   let personal = ProjectPolicy.Boundary(rawValue: try input.text("personal")) else { throw staleConsole }
             try team.setPolicy(.init(work: work, other: other, files: files, personal: personal,
-                                     purpose: try input.text("purpose", max: 600, optional: true)))
+                                     purpose: try input.text("purpose", max: 600, optional: true)), project: try scope())
         case "publish":
             guard team.local != nil, let role = model.agents.first(where: { $0.isMine && $0.id == id }),
                   String(role.revision) == input.fields["version"] else { throw staleConsole }
-            team.publish(id, enabled: try input.flag(), projectScope: true)
+            team.publish(id, enabled: try input.flag(), projectScope: true, project: try scope())
         default: throw BroError.message("当前版本不支持这项管理操作。")
         }
         if !team.issue.isEmpty { throw BroError.message(team.issue) }

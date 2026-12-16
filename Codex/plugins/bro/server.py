@@ -90,7 +90,7 @@ WORKSPACE = choices("demo", "personal")
 PAGE = choices("chat", "agents", "team", "knowledge", "grants", "audit")
 BASE = {"workspace": WORKSPACE, "session": SESSION}
 FOLLOW = dict(BASE, turn=TURN)
-QUESTION = obj({"id": string("已启用的角色编号"), "question": string("单独发给这位角色的子问题", 2000)}, "id", "question")
+QUESTION = obj({"id": string("所选项目中已启用的角色编号", 160), "question": string("单独发给这位角色的子问题", 2000)}, "id", "question")
 ASK = dict(BASE, project=string("布洛中已有的项目名称"), mode=choices("direct", "auto", "discuss"),
            requestId=string("本轮独立编号，同次重试必须复用", 80),
            questions={"type": "array", "minItems": 1, "maxItems": 3, "items": QUESTION})
@@ -98,7 +98,7 @@ LINK = obj({"from": string("来源角色编号"), "to": string("接收角色编�
            "from", "to", "quote")
 CONTROL_FIELDS = {k: {"type": "string", "maxLength": n, "minLength":0} for k, n in {
     "id":200,"name":96,"display":96,"address":280,"kind":36,"version":128,"code":6,"previous":64,
-    "broName":96,"visibility":16,
+    "broName":96,"visibility":16,"members":600,"revision":40,"groupID":40,
     "project":160,"confirmation":96,"confirmed":5,"enabled":5,"primary":5,"title":180,
     "excerpt":12000,"member":100,"answer":2000,"summary":240,"body":12000,"provider":40,
     "skills":600,"soul":5000,"work":16,"other":16,"files":16,"personal":16,"purpose":600}.items()}
@@ -118,7 +118,7 @@ TOOLS = [
     tool("bro_inspect", "布洛页面详情", "仅供用户在布洛管理页查看资料和记录。", control_schema("state","detail"), private=True),
     tool("bro_manage", "管理我的布洛", "仅由用户在布洛管理页点击操作。", control_schema(
         "connect","disconnect","project","saveNote","deleteNote","agent","index","create","discover","join",
-        "applyNearby","confirmNearby","visibility","broName",
+        "applyNearby","confirmNearby","visibility","broName","projectMembers","stopProject","leaveProject",
         "cancelJoin","copyInvite","cancelInvite","decide","remove","leave","network","pause","auto","publish",
         "share","policy","revokeShare","revokeRule","revokeLocal","reply","reject"), private=True, reads=False),
     tool("bro_status", "布洛工作伙伴", "查看已加入团队、所属项目、成员在线情况与可用角色。直接问同事本人时选 contact=true，无需预先发布角色。远端仅限所属项目。",

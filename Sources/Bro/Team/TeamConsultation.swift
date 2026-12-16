@@ -15,15 +15,21 @@ extension TeamCoordinator {
 
     static func remoteID(_ member: String, _ role: String) -> String { "lan.\(member).\(role)" }
 
-    /// 远端项只是一份目录投影，不进入本地角色表或 ACP 配置编辑器。
-    var profiles: [AgentProfile] { directoryProfiles.filter { !$0.isContact } }
+    func remoteID(_ member: String, _ role: String, project name: String) -> String {
+        guard let group = project(name), group.id != settings?.teamID else { return Self.remoteID(member, role) }
+        return "lan.\(member).\(group.id).\(role)"
+    }
 
-    var directoryProfiles: [AgentProfile] {
+    /// 布洛会话和插件根据会话项目取目录，不依赖当前打开的管理页。
+    var profiles: [AgentProfile] { directoryProfiles.filter { !$0.isContact } }
+    var directoryProfiles: [AgentProfile] { directoryProfiles(for: defaultProject) }
+
+    func directoryProfiles(for name: String) -> [AgentProfile] {
         guard let me = settings, active else { return [] }
-        return members.filter { $0.id != me.memberID }.flatMap { member in
+        return participants(in: name).filter { $0.id != me.memberID }.flatMap { member in
             member.roles.map { item in
                 let role = item.isContact ? TeamRole.contact : item
-                return AgentProfile(id: Self.remoteID(member.id, role.id), personID: "lan." + member.id, name: member.name,
+                return AgentProfile(id: remoteID(member.id, role.id, project: name), personID: "lan." + member.id, name: member.name,
                              role: role.role, summary: role.summary, isMine: false,
                              enabled: connected && member.online && !member.paused,
                              provider: .codex, configuration: .init(executable: "", arguments: []), revision: role.revision)
@@ -31,17 +37,17 @@ extension TeamCoordinator {
         }
     }
 
-    func canConsultAutomatically(_ role: AgentProfile) -> Bool {
-        guard let member = members.first(where: { "lan." + $0.id == role.personID }),
+    func canConsultAutomatically(_ role: AgentProfile, project: String? = nil) -> Bool {
+        let name = project ?? defaultProject
+        guard let group = self.project(name), let member = participants(in: name).first(where: { "lan." + $0.id == role.personID }),
               member.online && !member.paused,
-              let target = member.roles.first(where: { Self.remoteID(member.id, $0.id) == role.id }) else { return false }
-        // 旧版显式发布的角色继续由原规则处理。新项目问答需对方明确支持自动回答。
-        return target.allowsProjectAI ?? !target.isContact
+              let target = member.roles.first(where: { remoteID(member.id, $0.id, project: name) == role.id }) else { return false }
+        return target.projectAccess?[group.id] ?? target.allowsProjectAI ?? !target.isContact
     }
 
     func available(project: String) -> [AgentProfile] {
-        guard connected, settings?.project == project else { return [] }
-        return profiles.filter(\.enabled)
+        guard connected else { return [] }
+        return directoryProfiles(for: project).filter { !$0.isContact && $0.enabled }
     }
 
     func process(_ message: TeamFrame) {
@@ -54,20 +60,37 @@ extension TeamCoordinator {
                 abortConnection("成员目录无法核实，已断开连接。")
                 return
             }
-            members = values
-            let permitted = Set(values.map(\.id))
-            for rule in desk.rules where rule.teamID == me.teamID && !permitted.contains(rule.requesterID) && rule.revokedAt == nil {
-                desk.revoke(rule.id)
+            let allowed = Set(values.map(\.id))
+            let incoming = values.first { $0.id == me.memberID }?.projects
+            let before = projects
+            if let incoming {
+                guard let host = values.first(where: \.isHost),
+                      TeamProject.valid(incoming, me: me.memberID, host: host.id, members: allowed) else {
+                    return abortConnection("项目成员范围无法核实，已断开连接。")
+                }
+                if !me.isHost, var state = local, state.projects != incoming {
+                    state.acceptProjects(incoming)
+                    do { try persist(state) }
+                    catch { return abortConnection("项目成员变更未保存，已断开连接。") }
+                }
+            } else if !me.isHost && local?.projects != nil {
+                return abortConnection("主机未返回项目成员范围，请检查布洛版本。")
+            } else if !me.isHost, let model, !model.projects.contains(me.project) {
+                do {
+                    try model.store.put(ProjectRecord(name: me.project), in: .projects, id: me.project)
+                    model.projects.append(me.project)
+                } catch { return abortConnection("项目未保存，请检查本机存储。") }
             }
-            desk.pruneShares(teamID: me.teamID, members: permitted)
-            desk.revalidate()
+            members = values.map { var row = $0; row.projects = nil; return row }
+            pruneAuthorizations()
             model?.objectWillChange.send()
+            if !me.isHost, incoming != nil && before != projects { updatePublications() }
         case let .deliver(envelope, revision):
-            guard envelope.teamID == me.teamID, envelope.project == me.project,
+            guard envelope.teamID == me.teamID, allows(envelope.requesterID, in: envelope.project),
                   UUID(uuidString: envelope.id) != nil, TeamCheck.question(envelope.question),
                   members.contains(where: { $0.id == envelope.requesterID && $0.name == envelope.requesterName && $0.online }),
                   publishedDirectory.contains(where: { $0.id == envelope.roleID && $0.revision == revision }),
-                  desk.mayAnswer(me.teamID, me.project, envelope.requesterID, envelope.roleID) else {
+                  desk.mayAnswer(me.teamID, envelope.project, envelope.requesterID, envelope.roleID) else {
                 outbound(.reply(envelope.id, .init(status: .denied)))
                 return
             }
@@ -77,7 +100,7 @@ extension TeamCoordinator {
                 if result.status == .answered {
                     guard result.valid, self.publishedDirectory.contains(where: { $0.id == envelope.roleID && $0.revision == revision }),
                           self.members.contains(where: { $0.id == envelope.requesterID && $0.online }),
-                          self.desk.mayAnswer(me.teamID, me.project, envelope.requesterID, envelope.roleID) else {
+                          self.desk.mayAnswer(me.teamID, envelope.project, envelope.requesterID, envelope.roleID) else {
                         self.outbound(.reply(envelope.id, .init(status: .cancelled)))
                         return
                     }
@@ -106,13 +129,13 @@ extension TeamCoordinator {
 
     func request(id: String, project: String, role: AgentProfile, question: String,
                  automatic: Bool, review: @escaping () -> Void) async throws -> TeamResponse {
-        guard connected, active, project == settings?.project,
-              let member = members.first(where: { "lan." + $0.id == role.personID && $0.id != settings?.memberID }),
+        guard connected, active, self.project(project) != nil,
+              let member = participants(in: project).first(where: { "lan." + $0.id == role.personID && $0.id != settings?.memberID }),
               member.online, !member.paused,
-              let target = member.roles.first(where: { Self.remoteID(member.id, $0.id) == role.id && $0.revision == role.revision })
+              let target = member.roles.first(where: { remoteID(member.id, $0.id, project: project) == role.id && $0.revision == role.revision })
         else { throw BroError.message("团队未连接、项目不匹配或角色不可用。请刷新团队成员。") }
-        guard !automatic || autoConsult else { throw BroError.message("当前项目未开启自动咨询团队，请先点名同事。") }
-        guard !automatic || canConsultAutomatically(role) else { throw BroError.message("对方需要明确点名后才能接收问题。") }
+        guard !automatic || automaticallyConsults(project) else { throw BroError.message("当前项目未开启自动咨询团队，请先点名同事。") }
+        guard !automatic || canConsultAutomatically(role, project: project) else { throw BroError.message("对方需要明确点名后才能接收问题。") }
         guard TeamCheck.question(question), UUID(uuidString: id) != nil, waiting[id] == nil else {
             throw BroError.message("请单独提交一条不超过 4000 字的子问题。")
         }

@@ -30,7 +30,7 @@ def prepare(dest, host, display):
     write_json(dest / (".mcp.json" if claude else "mcp_config.json"), {"mcpServers": {"bro": server}})
     skill = (SOURCE / "skills/bro/SKILL.md").read_text(encoding="utf-8")
     skill = skill.split("用户要看本次协作时，")[0].replace("Codex", display)
-    skill += ("用户要看本次协作时，调用 `bro_session`function raw() { [native code] }，只查询本对话返回过的 `session`。"
+    skill += ("用户要看本次协作时，调用 `bro_session`，只查询本对话返回过的 `session`。"
               "缺少本次标识时请用户在布洛客户端查看，不猜测或搜索其他对话。\n\n"
               "用户想管理团队、项目、知识、共享、读取记录或打开布洛时，使用 `bro_open` 打开客户端对应页面。"
               "入组、改名、授权、审核均由本人操作，不在聊天中索取或转发邀请码。\n")

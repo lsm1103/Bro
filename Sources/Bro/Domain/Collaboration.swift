@@ -97,7 +97,7 @@ extension WorkspaceModel {
         let turnID = UUID().uuidString
         let candidates = availableAgents.filter {
             $0.id != host.id && !original.excludedIDs.contains($0.id) &&
-                (!$0.isRemote || original.mode != .auto || (team.autoConsult && team.canConsultAutomatically($0)))
+                (!$0.isRemote || original.mode != .auto || (team.automaticallyConsults(original.project) && team.canConsultAutomatically($0, project: original.project)))
         }
         let needsHistory = original.mode != .direct || targets.first?.id == host.id
         let prior = needsHistory ? hostContext(for: original) : []
@@ -115,15 +115,8 @@ extension WorkspaceModel {
         if next.mode != .solo { next.mode = .auto }
         next.targetIDs = []
         let user = ChatMessage(sessionID: next.id, turnID: turnID, text: question, kind: .user, mode: original.mode)
-        guard perform({
-            try store.transaction {
-                try store.put(next, in: .sessions, id: next.id)
-                try store.put(user, in: .messages, id: user.id, sessionID: next.id)
-            }
-        }) else { return }
-        replaceSession(next)
+        guard perform({ try upsert(user, updating: next) }) else { return }
         resetInspection()
-        histories[next.id, default: []].append(user)
         let sid = next.id
         statuses[sid] = "正在准备"
         runGrants[sid] = dependencies
@@ -258,7 +251,7 @@ extension WorkspaceModel {
         var additional = [TurnReply]()
         for (target, excerpt) in RelayPlan.selections(decision.text, among: eligible) {
             guard let question = input.first(where: { $0.0.id == target.role.id })?.1,
-                  agent(excerpt.role.id) == excerpt.role else { continue }
+                  agent(excerpt.role.id, project: ctx.session.project) == excerpt.role else { continue }
             do {
                 let reply = try await ask(ctx, role: target.role, question: question,
                                           stage: .relay, replies: [target, excerpt])
@@ -283,7 +276,7 @@ extension WorkspaceModel {
         try Task.checkCancellation()
         let sid = ctx.session.id
         let title = allSessions.first { $0.id == sid }?.title ?? ctx.session.title
-        guard agent(role.id) == role, role.enabled else { throw BroError.message("该角色已停用或配置已变更。") }
+        guard agent(role.id, project: ctx.session.project) == role, role.enabled else { throw BroError.message("该角色已停用或配置已变更。") }
         if role.isRemote {
             return try await askRemote(ctx, role: role, question: question, stage: stage)
         }
@@ -392,7 +385,7 @@ extension WorkspaceModel {
 
     // 团队请求独走网络通道。不得给远端角色套用本机的授权、上下文或 ACP 配置。
     private func askRemote(_ ctx: TurnContext, role: AgentProfile, question: String, stage: RunStage) async throws -> TurnReply {
-        guard !isDemo, [.direct, .consult, .discuss].contains(stage), ctx.session.project == team.settings?.project else {
+        guard !isDemo, [.direct, .consult, .discuss].contains(stage), team.project(ctx.session.project) != nil else {
             throw BroError.message("团队角色仅能接收本项目的独立子问题。")
         }
         let sid = ctx.session.id
@@ -429,9 +422,30 @@ extension WorkspaceModel {
         }
     }
 
-    func upsert(_ message: ChatMessage) throws {
+    func upsert(_ message: ChatMessage, updating next: ChatSession? = nil) throws {
         let sid = message.sessionID
-        try store.put(message, in: .messages, id: message.id, sessionID: sid)
+        let draft = prefs.editors.first { $0.id == sid }
+        var settings = prefs
+        var committed = next ?? draft
+        guard next?.id == nil || next?.id == sid,
+              draft != nil || savedSessions.contains(where: { $0.id == sid }) else {
+            throw BroError.message("找不到对应的会话，已停止写入。")
+        }
+        if let draft {
+            settings.drafts = settings.editors.filter { $0.id != draft.id }
+            if next == nil && draft.title == "新会话" { committed?.title = message.text.singleLine.shortened(25) }
+        }
+        if let committed {
+            try store.transaction {
+                if draft != nil { try store.put(settings, in: .settings, id: FirstRun.settingsID) }
+                try store.put(committed, in: .sessions, id: sid)
+                try store.put(message, in: .messages, id: message.id, sessionID: sid)
+            }
+            if draft != nil { prefs = settings }
+            replaceSession(committed)
+        } else {
+            try store.put(message, in: .messages, id: message.id, sessionID: sid)
+        }
         if let i = histories[sid]?.firstIndex(where: { $0.id == message.id }) { histories[sid]?[i] = message }
         else { histories[sid, default: []].append(message) }
     }

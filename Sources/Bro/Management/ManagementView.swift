@@ -201,7 +201,7 @@ private struct PreferencesView: View {
             }
             .font(.callout).lineSpacing(3).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
-                Text("布洛  ·  团队内测版 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.0")")
+                Text("布洛  ·  团队内测版 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.7.0")")
                     .font(.caption).foregroundStyle(.tertiary)
                 Spacer()
                 Button("完成") { model.panel = nil }.keyboardShortcut(.defaultAction)
@@ -232,6 +232,7 @@ private struct PreferencesView: View {
 }
 
 private struct ArchiveView: View {
+    @State private var deletion: ChatSession?
     @EnvironmentObject var model: WorkspaceModel
     var body: some View {
         let archived = model.allSessions.filter(\.archived)
@@ -248,14 +249,22 @@ private struct ArchiveView: View {
                 ScrollView {
                     ForEach(archived) { item in
                         HStack {
-                            Text(item.title).lineLimit(1)
+                            Text(item.displayTitle).lineLimit(1)
                             Spacer()
                             Text(item.project).foregroundStyle(.secondary)
                             Button("恢复") { model.openSession(item.id) }
+                            Button("删除…", role: .destructive) { deletion = item }
                         }.padding(7)
                     }
                 }
             }
         }.padding(22).frame(width: 536, height: 372)
+            .alert("删除归档会话？", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
+                   presenting: deletion) { item in
+                Button("删除", role: .destructive) { model.deleteSession(item.id) }
+                Button("取消", role: .cancel) {}
+            } message: { item in
+                Text("将删除「\(item.displayTitle)」及其消息并撤销来源授权，保留已保存的知识和读取记录。删除后无法恢复。")
+            }
     }
 }

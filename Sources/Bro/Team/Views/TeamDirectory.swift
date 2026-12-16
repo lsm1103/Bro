@@ -2,18 +2,20 @@ import AppKit
 import SwiftUI
 
 struct TeamDirectory: View {
+    @EnvironmentObject private var model: WorkspaceModel
     @ObservedObject var team: TeamCoordinator
     let identity: TeamIdentity
     @Binding var area: TeamArea
     @State private var confirmation: Decision?
     @State private var editingName = false
     @State private var customName = ""
+    @State private var assignments: [String: String] = [:]
 
     private enum Decision: Identifiable {
-        case admit(TeamJoinRequest), remove(TeamMember), leave, stop, auto
+        case admit(TeamJoinRequest, String), remove(TeamMember), leave, stop, auto
         var id: String {
             switch self {
-            case .admit(let request): "add." + request.id
+            case .admit(let request, _): "add." + request.id
             case .remove(let member): "remove." + member.id
             case .stop: "stop"
             case .leave: "leave"
@@ -27,7 +29,7 @@ struct TeamDirectory: View {
             HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(verbatim: identity.name).teamPageTitle().lineLimit(1).help(identity.name)
-                    Text("\(identity.project) · \(identity.displayName)（\(identity.isHost ? "管理员" : "成员")）")
+                    Text("\(identity.displayName)（\(identity.isHost ? "管理员" : "成员")）· \(team.projects.count) 个协作项目")
                         .font(.system(size: 12.5)).foregroundStyle(DeskPalette.soft).lineLimit(2)
                 }
                 Spacer(minLength: 0)
@@ -62,13 +64,13 @@ struct TeamDirectory: View {
             }
             preferences
             roster
-            if team.connected {
-                Toggle(isOn: Binding(get: { team.autoConsult }, set: { enabled in
-                    if enabled { confirmation = .auto } else { team.setAutoConsult(false) }
+            if team.connected && !model.managedProject.isEmpty {
+                Toggle(isOn: Binding(get: { team.automaticallyConsults(model.managedProject) }, set: { enabled in
+                    if enabled { confirmation = .auto } else { team.setAutoConsult(false, project: model.managedProject) }
                 })) {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("允许本项目自动咨询团队").font(.system(size: 13.5, weight: .medium))
-                        Text(team.autoConsult
+                        Text("允许「\(model.managedProject)」自动咨询项目成员").font(.system(size: 13.5, weight: .medium))
+                        Text(team.automaticallyConsults(model.managedProject)
                              ? "当前 AI 可以将拆出的子问题发给同事。可在「读取记录」核对外发内容。"
                              : "当前只在你点名时联系同事。点名后仍由你在原会话发送问题。")
                             .teamCaption()
@@ -128,13 +130,23 @@ struct TeamDirectory: View {
                 .font(.system(size: 14, weight: .semibold))
             Text("请通过可信渠道和同事核对姓名与六位号码，一致后再通过。").teamCaption()
             ForEach(team.pending, id: \.id) { request in
+                let original = team.projects.first { $0.id == identity.teamID }?.id ?? ""
+                let selected = request.canChooseProject ? assignments[request.id] ?? (team.projects.count == 1 ? original : "") : original
                 HStack(spacing: 14) {
                     Text(verbatim: request.name).fontWeight(.medium).lineLimit(1).help(request.name)
                     Text(verbatim: request.code).font(.system(size: 16, weight: .medium, design: .monospaced)).tracking(2)
                     Spacer(minLength: 0)
                     Button("拒绝") { team.decide(request.id, approve: false) }
                     if request.approved { Text("等待对方确认").teamCaption() }
-                    else { Button("核对并通过") { confirmation = .admit(request) }.buttonStyle(TeamActionStyle()) }
+                    else { Button("核对并通过") { confirmation = .admit(request, selected) }.buttonStyle(TeamActionStyle()) }
+                }
+                if request.canChooseProject {
+                    Picker("通过后", selection: Binding(get: { selected }, set: { assignments[request.id] = $0 })) {
+                        Text("仅加入团队").tag("")
+                        ForEach(team.projects) { group in Text(group.name).tag(group.id) }
+                    }.frame(maxWidth: 320, alignment: .leading)
+                } else if !original.isEmpty {
+                    Text("申请加入「\(identity.project)」").teamCaption()
                 }
             }
         }
@@ -142,15 +154,29 @@ struct TeamDirectory: View {
     }
 
     private var roster: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let group = team.project(model.managedProject)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 9) {
+                TeamProjectPicker(team: team, allowLocal: true)
+                if let group {
+                    Text("\(group.memberIDs.count) 位成员").teamCaption()
+                    Spacer()
+                    Button(identity.isHost ? "管理项目成员" : "查看项目成员") { model.openMembers(for: group.name) }
+                    Button("我的共享") { area = .sharing }
+                } else {
+                    Text(identity.isHost ? "选择一个本机项目，勾选同事开始协作。" : "等待管理员添加你到项目。").teamCaption()
+                    Spacer()
+                }
+            }.padding(.bottom, 18)
             HStack {
                 Text(team.members.isEmpty ? "团队成员" : "团队成员 · \(team.members.count)")
                     .font(.system(size: 14, weight: .semibold))
                 Spacer()
-                Button("我的共享") { area = .sharing }
+                Text("仅同一项目的成员可互相提问").teamCaption()
             }.padding(.bottom, 12).teamDivider()
             ForEach(team.members, id: \.id) { member in
-                memberRow(member).padding(.vertical, 15).teamDivider()
+                let participant = team.participants(in: model.managedProject).first { $0.id == member.id }
+                memberRow(participant ?? member, joined: participant != nil).padding(.vertical, 15).teamDivider()
             }
             if team.members.isEmpty {
                 Text("连接后可查看成员与已发布的角色。").teamCaption()
@@ -159,7 +185,7 @@ struct TeamDirectory: View {
         }
     }
 
-    private func memberRow(_ member: TeamMember) -> some View {
+    private func memberRow(_ member: TeamMember, joined: Bool) -> some View {
         let mine = member.id == identity.memberID
         let online = member.online && team.connected
         let disabled = !online || member.paused
@@ -178,16 +204,18 @@ struct TeamDirectory: View {
                     TeamPill(!online ? "离线" : member.paused ? "暂停接收" : "在线", active: !disabled)
                     Spacer(minLength: 0)
                     if identity.isHost && !mine && team.connected {
-                        Button("移除") { confirmation = .remove(member) }
+                        Button("从团队移除") { confirmation = .remove(member) }
                             .buttonStyle(.plain).foregroundStyle(DeskPalette.dim)
                             .accessibilityLabel("移除\(member.name)")
                     }
                 }.frame(minHeight: 24)
-                if member.roles.isEmpty {
+                if !joined {
+                    Text("未加入当前项目").teamCaption()
+                } else if member.roles.isEmpty {
                     Text(online ? "对方暂无提问入口，请确认两边都已更新布洛。" : "\(member.broName) · 对方上线后可提问。")
                         .teamCaption()
                 }
-                ForEach(member.roles, id: \.id) { role in
+                ForEach(joined ? member.roles : [], id: \.id) { role in
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(verbatim: role.isContact ? member.broName + " · 项目问答" : role.role).font(.system(size: 13, weight: .medium))
@@ -199,11 +227,11 @@ struct TeamDirectory: View {
                         }
                         Spacer(minLength: 0)
                         if !mine {
-                            Button { team.ask(memberID: member.id, roleID: role.id) } label: {
+                            Button { team.ask(memberID: member.id, roleID: role.id, project: model.managedProject) } label: {
                                 Label("点名提问", systemImage: "at")
                             }
                             .disabled(disabled)
-                            .help(disabled ? "对方暂时无法接收咨询" : "回到「\(identity.project)」会话，选中该角色，不会立即发送")
+                            .help(disabled ? "对方暂时无法接收咨询" : "回到「\(model.managedProject)」会话，选中该角色，不会立即发送")
                             .accessibilityLabel("向\(member.name)的\(role.role)提问")
                         }
                     }
@@ -215,16 +243,19 @@ struct TeamDirectory: View {
     private func dialog(_ choice: Decision) -> Alert {
         let cancel = Alert.Button.cancel(Text("取消"))
         switch choice {
-        case .admit(let request):
+        case .admit(let request, let projectID):
+            let project = team.projects.first { $0.id == projectID }
+            let scope = project.map { "通过后加入「\($0.name)」，可提问并使用该项目已共享给全组的知识。" }
+                ?? "通过后仅加入团队，之后可在项目里勾选这位同事。"
             return Alert(
                 title: Text("确认「\(request.name)」的号码是 \(request.code)？"),
-                message: Text("通过后，成员可以点名讨论项目工作，并可使用你已向全组共享的知识进行问答。"),
-                primaryButton: .default(Text("已核对，通过")) { team.decide(request.id, approve: true) },
+                message: Text(scope),
+                primaryButton: .default(Text("已核对，通过")) { team.decide(request.id, approve: true, projectID: projectID) },
                 secondaryButton: cancel)
         case .remove(let member):
             return Alert(
-                title: Text("移除「\(member.name)」？"),
-                message: Text("该成员将无法再使用此设备连接团队，相关授权会撤销。已经发出的内容无法收回。"),
+                title: Text("从整个团队移除「\(member.name)」？"),
+                message: Text("该成员将退出全部协作项目，原配对和相关授权会撤销。只想移出一个项目时，请使用「管理项目成员」。"),
                 primaryButton: .destructive(Text("移除")) { team.remove(member.id) }, secondaryButton: cancel)
         case .stop:
             let title = identity.isHost ? "停止团队服务" : "断开连接"
@@ -240,9 +271,9 @@ struct TeamDirectory: View {
                          primaryButton: .destructive(Text(title)) { team.leave() }, secondaryButton: cancel)
         case .auto:
             return Alert(
-                title: Text("允许「\(identity.project)」自动咨询团队？"),
+                title: Text("允许「\(model.managedProject)」自动咨询团队？"),
                 message: Text("仅向同事发送 AI 拆出的子问题。子问题可能包含项目细节。请在「读取记录」核对实际发出的内容。"),
-                primaryButton: .default(Text("允许自动咨询")) { team.setAutoConsult(true) },
+                primaryButton: .default(Text("允许自动咨询")) { team.setAutoConsult(true, project: model.managedProject) },
                 secondaryButton: cancel)
         }
     }
