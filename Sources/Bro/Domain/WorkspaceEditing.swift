@@ -4,6 +4,7 @@ import BroACP
 
 extension WorkspaceModel {
     func addPerson(_ name: String, role: String, description: String, provider: ACPProvider) {
+        guard !bro.enabled else { return }
         guard !name.trimmed.isEmpty, !role.trimmed.isEmpty else { return }
         let person = Person(name: name.trimmed)
         let agent = AgentProfile.create(for: person, provider: provider, role: role.trimmed, summary: description.trimmed)
@@ -21,7 +22,8 @@ extension WorkspaceModel {
     }
 
     func saveAgent(_ edited: AgentProfile, asPrimary: Bool) {
-        guard tasks.isEmpty else { errorMessage = "请先结束运行中的会话，再修改 Agent 配置。"; return }
+        guard !bro.enabled || (edited.id == prefs.primaryID && edited.isMine) else { return }
+        guard tasks.isEmpty else { errorMessage = "请先结束运行中的会话，再修改模型连接。"; return }
         guard !edited.isRemote else { return }
         var role = edited
         role.role = role.role.trimmed
@@ -67,7 +69,7 @@ extension WorkspaceModel {
         grants = newGrants
         panel = nil
         team.refreshRoles()
-        announce(removed ? "已保存，原配置的共享授权已撤销" : "已保存 Agent 配置")
+        announce(removed ? "已保存，原配置的共享授权已撤销" : "已保存模型连接")
     }
 
     func inviteToCurrent(_ agent: AgentProfile) {
@@ -111,12 +113,17 @@ extension WorkspaceModel {
     }
 
     func grantChoices(project: String) -> [SourceExcerpt] {
-        let excerpts = sessions.filter { $0.project == project }.flatMap { s in
-            (histories[s.id] ?? []).filter {
-                !$0.isStreaming && !$0.interrupted && $0.kind != .notice && !$0.text.trimmed.isEmpty
+        let excerpts = sessions.flatMap { s -> [SourceExcerpt] in
+            let messages = histories[s.id] ?? []
+            let turns = Set(messages.filter { $0.kind == .user && ($0.broProject ?? s.project) == project }.map(\.turnID))
+            let excluded = Set(messages.filter { $0.kind == .user && ($0.broProject ?? s.project) != project }.map(\.turnID))
+            return messages.filter {
+                (s.project == project ? !excluded.contains($0.turnID) : turns.contains($0.turnID)) &&
+                    !$0.isStreaming && !$0.interrupted && $0.kind != .notice && !$0.text.trimmed.isEmpty
             }.map { m in
-                SourceExcerpt(id: m.id, kind: .message, title: s.title, text: m.text, sessionID: s.id,
-                              origin: m.authorLabel ?? agent(m.authorID)?.label ?? "我", project: s.project, messageIDs: [m.id])
+                SourceExcerpt(id: m.id, kind: .message, title: s.project == project ? s.title : "布洛协作",
+                              text: m.text, sessionID: s.id, origin: m.authorLabel ?? agent(m.authorID)?.label ?? "我",
+                              project: project, messageIDs: [m.id])
             }
         }
         return excerpts + documents.filter { $0.project == project }.map { doc in

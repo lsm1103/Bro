@@ -3,24 +3,20 @@ import BroStorage
 
 struct ProjectPolicySheet: View {
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject var team: TeamCoordinator
+    @ObservedObject var bro: BroDirectory
     @State private var draft: ProjectPolicy
+    @State private var original: BroProject
     @State private var issue = ""
-    private let initial: ProjectPolicy
-    private let teamID: String?
 
-    private let project: String
-    init(team: TeamCoordinator, project: String? = nil) {
-        self.project = project ?? team.defaultProject
-        self.team = team
-        initial = team.policy(for: self.project)
-        teamID = team.settings?.teamID
-        _draft = State(initialValue: initial)
+    init(bro: BroDirectory, project: BroProject) {
+        self.bro = bro
+        _original = State(initialValue: project)
+        _draft = State(initialValue: project.policy)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            Text("谁来回答").teamPageTitle()
+            Text("谁来回答 · \(original.name)").teamPageTitle().lineLimit(2)
             Picker("本项目的工作问题", selection: $draft.work) {
                 ForEach(ProjectPolicy.Work.allCases) { Text($0.title).tag($0) }
             }.pickerStyle(.segmented)
@@ -39,13 +35,20 @@ struct ProjectPolicySheet: View {
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("保存范围") {
-                    guard team.settings?.teamID == teamID, initial == team.policy(for: project) else {
+                    guard let current = bro.project(named: original.name),
+                          current.id == original.id, current.revision == original.revision,
+                          current.policy == original.policy else {
                         issue = "工作范围已变更，请关闭后重新打开。"
                         return
                     }
                     do {
                         draft.purpose = draft.purpose.trimmed
-                        try team.setPolicy(draft, project: project)
+                        try bro.manage("policy", [
+                            "project": original.name, "revision": original.revision,
+                            "work": draft.work.rawValue, "purpose": draft.purpose,
+                            "files": draft.files.rawValue, "other": draft.other.rawValue,
+                            "personal": draft.personal.rawValue
+                        ])
                         dismiss()
                     } catch { issue = error.localizedDescription }
                 }.buttonStyle(TeamActionStyle()).disabled(draft.purpose.count > 600)
@@ -67,40 +70,64 @@ struct ProjectPolicySheet: View {
 struct ProjectShareSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var model: WorkspaceModel
-    @ObservedObject var team: TeamCoordinator
+    @ObservedObject var bro: BroDirectory
     @ObservedObject var desk: TeamAnswerDesk
-    let identity: TeamIdentity
+    let project: BroProject
     var previous: TeamSharedAnswer? = nil
     var documentID: String? = nil
+    @State private var original: BroProject?
     @State private var selected: KnowledgeDocument?
-    @State private var recipient = ""
+    @State private var recipient = "all"
     @State private var excerpt = ""
     @State private var issue = ""
 
-    private var choices: [KnowledgeDocument] { model.documents.filter { $0.project == identity.project && desk.canShare($0) } }
-    private var peers: [TeamMember] { team.participants(in: identity.project).filter { $0.id != identity.memberID } }
+    private var choices: [KnowledgeDocument] {
+        model.documents.filter { $0.project == project.name && desk.canShare($0) }
+    }
+    private var peers: [PeerPerson] {
+        (original ?? project).members.filter { $0.id != bro.myID }
+    }
+    private var changed: Bool {
+        guard let original else { return false }
+        guard let current = bro.project(named: original.name), current.id == original.id,
+              original.revision == current.revision, original.authority == current.authority else { return true }
+        if let prior = previous, !desk.shares.contains(where: { $0.active && $0.id == prior.id }) { return true }
+        if let selected {
+            return !choices.contains { $0.id == selected.id && $0.updatedAt == selected.updatedAt }
+        }
+        return documentID != nil || previous != nil
+    }
     private var canSend: Bool {
-        selected != nil && !excerpt.trimmed.isEmpty && excerpt.trimmed.count <= 12000 &&
-        (recipient.isEmpty || peers.contains { $0.id == recipient }) && team.identity(for: identity.project) == identity
+        guard let selected, !changed, original != nil, !bro.paused, desk.issue == nil else { return false }
+        return !excerpt.trimmed.isEmpty && excerpt.trimmed.count <= 12000 &&
+            selected.body.range(of: excerpt.trimmed, options: .literal) != nil &&
+            (recipient == "all" || peers.contains { $0.id == recipient })
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(previous == nil ? "共享项目知识" : "调整共享范围").teamPageTitle()
-            if choices.isEmpty {
-                Text("「\(identity.project)」里还没有可共享的知识。可以先新建一份项目文档。").teamCaption()
+            if changed {
+                TeamNotice("成员、原文或授权已变化，请关闭后重新预览。")
+                Spacer()
+            } else if choices.isEmpty {
+                Text("「\(project.name)」里还没有可共享的知识。可以先新建一份项目文档。").teamCaption()
                 Button("新建项目文档") {
                     dismiss()
-                    model.panel = .note(KnowledgeDocument(title: "", body: "", project: identity.project))
+                    model.panel = .note(KnowledgeDocument(title: "", body: "", project: project.name))
                 }
                 Spacer()
             } else {
                 Picker("项目文档", selection: Binding(get: { selected?.id ?? "" }, set: select)) {
+                    if selected == nil { Text("请选择文档").tag("") }
                     ForEach(choices) { doc in Text(verbatim: doc.title).tag(doc.id) }
                 }.disabled(previous != nil || documentID != nil)
                 Picker("谁可以问", selection: $recipient) {
-                    Text("当前项目全组（含以后加入的成员）").tag("")
-                    ForEach(peers) { member in Text("仅 \(member.name)").tag(member.id) }
+                    Text("「\(project.name)」全体成员（含以后加入的人）").tag("all")
+                    if recipient != "all" && !peers.contains(where: { $0.id == recipient }) {
+                        Text("原成员已离开").tag(recipient)
+                    }
+                    ForEach(peers) { member in Text("仅 \(member.name) · \(member.broName)").tag(member.id) }
                 }
                 HStack {
                     Text("允许用来回答的原文").fontWeight(.medium)
@@ -111,17 +138,23 @@ struct ProjectShareSheet: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(DeskPalette.dim.opacity(0.28)))
                 Text("可删去首尾，只留一段连续原文。同事能收到回答，不能直接打开文档。原文修改或删除后，旧共享失效。").teamCaption()
+                if let selected, !excerpt.trimmed.isEmpty, selected.body.range(of: excerpt.trimmed, options: .literal) == nil {
+                    Text("这段内容和原文不一致，请保留连续的一段。").foregroundStyle(DeskPalette.warm)
+                }
                 if !issue.isEmpty { Text(issue).foregroundStyle(DeskPalette.warm).fixedSize(horizontal: false, vertical: true) }
             }
             HStack {
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                if !choices.isEmpty {
+                if !changed && !choices.isEmpty {
                     Button(previous == nil ? "确认共享" : "保存共享") {
-                        guard let doc = selected, canSend else { return }
+                        guard let doc = selected, let original, canSend else { return }
                         do {
-                            try desk.share(documentID: doc.id, version: TeamSharedAnswer.version(of: doc),
-                                           recipient: recipient.isEmpty ? nil : recipient, excerpt: excerpt, replacing: previous?.id)
+                            try bro.manage("share", [
+                                "project": original.name, "revision": original.revision, "id": doc.id,
+                                "version": TeamSharedAnswer.version(of: doc), "member": recipient,
+                                "excerpt": excerpt.trimmed, "previous": previous?.id ?? ""
+                            ])
                             dismiss()
                         } catch { issue = error.localizedDescription }
                     }.buttonStyle(TeamActionStyle()).disabled(!canSend)
@@ -130,10 +163,12 @@ struct ProjectShareSheet: View {
         }
         .padding(24).frame(width: 540, height: 462)
         .onAppear {
+            guard original == nil else { return }
+            original = project
             if let previous {
                 select(previous.documentID)
                 excerpt = previous.excerpt
-                recipient = previous.memberID ?? ""
+                recipient = previous.memberID ?? "all"
             } else if let documentID { select(documentID) }
             else if selected == nil, let first = choices.first { select(first.id) }
         }

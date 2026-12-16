@@ -19,7 +19,7 @@ extension WorkspaceModel {
     @discardableResult
     func deleteProject(_ name: String) -> Bool {
         guard projects.contains(name) else { return false }
-        guard team.project(name) == nil, !team.storageFailed else {
+        guard (bro.enabled ? !bro.protects(name) : team.project(name) == nil), !team.storageFailed else {
             errorMessage = "这个项目仍在协作。请先在项目成员页停止协作或退出项目，再删除本机项目。"
             return false
         }

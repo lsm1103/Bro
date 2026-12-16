@@ -29,14 +29,14 @@ struct TeamInboxView: View {
             }
             Text("仅你可以在这里核对对方的问题、实际使用的资料、模型请求和外发结果。待确认的草稿不会自动发送。")
                 .teamCaption()
-            if !desk.inbox.isEmpty { DeskLibrarySearch(placeholder: "查找提问人、角色或问题", text: $query) }
+            if !desk.inbox.isEmpty { DeskLibrarySearch(placeholder: "查找提问人、项目或问题", text: $query) }
             let records = results
             if records.isEmpty {
                 ContentUnavailableView {
                     Label(query.trimmed.isEmpty ? pendingOnly ? "没有待确认的咨询" : "还没有收到咨询" : "没有匹配的咨询",
                           systemImage: query.trimmed.isEmpty ? "tray" : "magnifyingglass")
                 } description: {
-                    Text(query.trimmed.isEmpty ? "同事直接问你或你发布的角色时，问题和读取范围会出现在这里。" : "试试其他关键词。")
+                    Text(query.trimmed.isEmpty ? "同事向你的布洛提问时，问题和读取范围会出现在这里。" : "试试其他关键词。")
                 }
                 .frame(maxWidth: .infinity, minHeight: 218)
             } else {
@@ -61,13 +61,12 @@ struct TeamInboxView: View {
                 HStack(spacing: 8) {
                     Text("\(item.requesterName) → \(item.roleLabel)").fontWeight(.medium).lineLimit(1)
                     TeamPill(item.status, active: item.canReview)
-                    if item.teamID != team.settings?.teamID { TeamPill("原团队") }
                     Spacer(minLength: 0)
                     Text(item.createdAt, format: .dateTime.month().day().hour().minute())
                         .font(.system(size: 12)).foregroundStyle(DeskPalette.dim).fixedSize()
                 }
                 Text(verbatim: item.question).lineLimit(2).multilineTextAlignment(.leading)
-                Text("\(item.project) · \(item.method)")
+                Text("\(item.project.isEmpty ? "个人信息" : item.project) · \(item.method)")
                     .font(.system(size: 12)).foregroundStyle(DeskPalette.dim).lineLimit(1)
             }
             Image(systemName: "chevron.right").foregroundStyle(DeskPalette.dim)
@@ -94,7 +93,7 @@ struct TeamConsultationSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 15) {
                         Text("\(record.requesterName) → \(record.roleLabel)").font(.system(size: 15, weight: .semibold))
-                        Text("\(record.project) · \(record.method) · \(record.createdAt.formatted(date: .numeric, time: .shortened))")
+                        Text("\(record.project.isEmpty ? "个人信息" : record.project) · \(record.method) · \(record.createdAt.formatted(date: .numeric, time: .shortened))")
                             .teamCaption()
                         Text("实际收到的问题").fontWeight(.medium)
                         TeamTextBlock(text: record.question)
@@ -151,7 +150,7 @@ struct TeamConsultationSheet: View {
             Text("本次未使用会话或文档正文。").teamCaption()
         }
         if !record.sentText.isEmpty {
-            DisclosureGroup("发给角色模型的内容") {
+            DisclosureGroup("发给模型的内容") {
                 TeamTextBlock(text: record.sentText).padding(.top, 7)
             }
         } else {

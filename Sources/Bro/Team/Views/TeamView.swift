@@ -1,164 +1,4 @@
 import SwiftUI
-import BroACP
-
-enum TeamArea: String {
-    case members, sharing, inbox, local
-}
-
-struct TeamSidebarLink: View {
-    @EnvironmentObject private var model: WorkspaceModel
-    @ObservedObject var team: TeamCoordinator
-    @ObservedObject var desk: TeamAnswerDesk
-
-    var body: some View {
-        let count = team.pending.count + desk.pendingCount
-        Button { model.page = .team } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "person.2").font(.system(size: 15)).frame(width: 18)
-                Text("局域网团队").font(.system(size: 14))
-                Spacer(minLength: 0)
-                if count > 0 {
-                    Text("\(count)").monospacedDigit().font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 6).frame(height: 18)
-                        .background(DeskPalette.amber.0, in: Capsule()).foregroundStyle(DeskPalette.amber.1)
-                } else if team.connected {
-                    Circle().fill(DeskPalette.success).frame(width: 7, height: 7)
-                }
-            }
-            .padding(.horizontal, 10).frame(height: 34)
-        }
-        .buttonStyle(DeskButtonStyle(selected: model.page == .team))
-        .help(count > 0 ? "\(team.pending.count) 个加入申请，\(desk.pendingCount) 条咨询待确认" : "创建或加入团队，管理成员、共享与收到的咨询")
-    }
-}
-
-struct TeamNetworkStatus: View {
-    @ObservedObject var team: TeamCoordinator
-
-    var body: some View {
-        HStack(spacing: 7) {
-            if team.busy { ProgressView().controlSize(.mini) }
-            else { Circle().fill(team.connected ? DeskPalette.success : DeskPalette.dim).frame(width: 7, height: 7) }
-            Text(team.status.isEmpty ? team.connected ? "已连接" : "未连接" : team.status).lineLimit(1).help(team.status)
-        }
-        .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(team.connected ? DeskPalette.success : DeskPalette.soft)
-        .frame(maxWidth: 300, alignment: .trailing)
-    }
-}
-
-struct TeamDemoNotice: View {
-    @EnvironmentObject private var model: WorkspaceModel
-    @State private var confirm = false
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "network").font(.system(size: 22)).foregroundStyle(DeskPalette.soft)
-            VStack(alignment: .leading, spacing: 5) {
-                Text("和同事组建局域网团队").font(.system(size: 15, weight: .semibold))
-                Text("当前使用离线示例。切换后可以创建团队，或使用同事发来的邀请。")
-                    .teamCaption()
-            }
-            Spacer(minLength: 0)
-            Button("切换到我的工作区") { confirm = true }
-                .buttonStyle(TeamActionStyle()).disabled(!model.tasks.isEmpty)
-                .help(model.tasks.isEmpty ? "保留演示记录，前往个人工作区" : "请先等待当前回复完成")
-        }
-        .padding(16).background(DeskPalette.rail, in: RoundedRectangle(cornerRadius: 13))
-        .confirmationDialog("切换到我的工作区？", isPresented: $confirm, titleVisibility: .visible) {
-            Button("切换工作区") {
-                model.switchWorkspace()
-                if !model.isDemo { model.page = .team }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("演示数据单独保留，不会扫描历史对话。首次加入需要你确认，已启用的团队连接将自动恢复。选用真实模型可能产生用量。")
-        }
-    }
-}
-
-struct TeamView: View {
-    @EnvironmentObject var model: WorkspaceModel
-    @ObservedObject var team: TeamCoordinator
-    @ObservedObject var desk: TeamAnswerDesk
-    @Binding var area: TeamArea
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Picker("团队页面", selection: $area) {
-                Text(team.pending.isEmpty ? "局域网团队" : "加入申请 · \(team.pending.count)").tag(TeamArea.members)
-                if team.settings != nil || !desk.rules.isEmpty || area == .sharing {
-                    Text("我的共享").tag(TeamArea.sharing)
-                }
-                if team.settings != nil || !desk.inbox.isEmpty || area == .inbox {
-                    Text(desk.pendingCount > 0 ? "收到的咨询 · \(desk.pendingCount)" : "收到的咨询").tag(TeamArea.inbox)
-                }
-                Text("本机成员").tag(TeamArea.local)
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize(horizontal: true, vertical: false)
-            .frame(maxWidth: 760, alignment: .leading).padding(.horizontal, 28).padding(.top, 20)
-            .frame(maxWidth: .infinity)
-
-            if area == .local {
-                LocalMembersView()
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        if !team.issue.isEmpty { TeamNotice(team.issue, close: team.clearIssue) }
-                        if let issue = desk.issue, !issue.isEmpty { TeamNotice(issue) }
-                        switch area {
-                        case .members:
-                            if let host = model.setupHost, !model.isDemo {
-                                setupCard(host)
-                            }
-                            if let identity = team.settings {
-                                TeamDirectory(team: team, identity: identity, area: $area)
-                            } else {
-                                TeamStartView(team: team)
-                            }
-                        case .sharing:
-                            TeamSharingView(team: team, desk: desk)
-                        case .inbox:
-                            TeamInboxView(team: team, desk: desk)
-                        case .local: EmptyView()
-                        }
-                    }
-                    .frame(maxWidth: 760, alignment: .leading)
-                    .padding(.horizontal, 28).padding(.top, 22).padding(.bottom, 34)
-                    .frame(maxWidth: .infinity)
-                }
-                .id(area)
-            }
-        }
-        .onAppear {
-            if area == .members && team.pending.isEmpty && desk.pendingCount > 0 { area = .inbox }
-        }
-        .onChange(of: team.settings?.teamID) { _, _ in area = .members }
-    }
-    private func setupCard(_ host: ACPProvider) -> some View {
-        let allowed = model.pluginAllowed(host)
-        let name = host.displayName
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label(allowed ? "\(name) 已连接" : "在 \(name) 里用布洛", systemImage: "link")
-                    .font(.headline)
-                Spacer()
-                Button(allowed ? "知道了" : "稍后") { model.setupHost = nil }
-            }
-            if allowed {
-                Text("加入项目组后，打开任意会话说「用布洛看看谁在线」。点名提问时只发送本轮子问题。").teamCaption()
-            } else {
-                Text(host == .codex
-                     ? "允许 Codex 左栏管理项目、成员、共享和记录。对话里的 AI 只收到可用目录和本轮咨询结果。"
-                     : "允许 \(name) 查看项目和成员目录、点名咨询、记录本轮答复。共享范围和入组审批留在客户端。").teamCaption()
-                Text("本机连接使用当前系统用户的权限。只安装可信插件，随时可在设置中关闭。").teamCaption()
-                Button("允许并记住") { _ = model.perform { try model.rememberPlugin(host, enabled: true) } }
-                    .buttonStyle(TeamActionStyle()).disabled(model.codexConnectionIssue != nil)
-            }
-        }
-        .padding(14).background(DeskPalette.rail, in: RoundedRectangle(cornerRadius: 12))
-    }
-}
 
 struct TeamActionStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
@@ -224,5 +64,173 @@ extension View {
 
     func teamDivider() -> some View {
         overlay(alignment: .bottom) { Rectangle().fill(DeskPalette.divider).frame(height: 1) }
+    }
+}
+
+/// 各管理页面共用内容宽度。顶部导航由工作区统一提供。
+struct BroPageBody<Content: View>: View {
+    let content: Content
+
+    init(@ViewBuilder _ content: () -> Content) { self.content = content() }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) { content }
+                .frame(maxWidth: 760, alignment: .leading)
+                .padding(.horizontal, 28)
+                .padding(.top, 22).padding(.bottom, 34)
+                .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+struct BroDemoNotice: View {
+    @EnvironmentObject private var model: WorkspaceModel
+    @State private var confirm = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "play.rectangle").font(.system(size: 21)).foregroundStyle(DeskPalette.soft)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("正在使用离线演示").font(.system(size: 14, weight: .semibold))
+                Text("演示资料单独保存。切换到个人工作区后，可以绑定联系人、互邀项目。").teamCaption()
+            }
+            Spacer(minLength: 0)
+            Button("切换到我的工作区") { confirm = true }
+                .buttonStyle(TeamActionStyle()).disabled(!model.tasks.isEmpty)
+        }
+        .padding(16).background(DeskPalette.rail, in: RoundedRectangle(cornerRadius: 12))
+        .confirmationDialog("切换到我的工作区？", isPresented: $confirm, titleVisibility: .visible) {
+            Button("切换工作区") {
+                model.switchWorkspace()
+                if !model.isDemo { model.page = .team }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("已有的联系和项目会恢复。使用真实模型时可能产生用量。")
+        }
+    }
+}
+
+struct BroAvatar: View {
+    var name: String
+    var online: Bool? = nil
+    var size: CGFloat = 36
+    var mine = false
+
+    private var colors: (Color, Color) {
+        if mine { return (DeskPalette.button, DeskPalette.onButton) }
+        let index = name.utf8.reduce(0) { ($0 + Int($1)) % 4 }
+        return [DeskPalette.purple, DeskPalette.blue, DeskPalette.amber, DeskPalette.mint][index]
+    }
+
+    var body: some View {
+        Text(String(name.prefix(1)).uppercased())
+            .font(.system(size: size * 0.43, weight: .medium))
+            .frame(width: size, height: size)
+            .foregroundStyle(colors.1)
+            .background(colors.0, in: Circle())
+            .overlay(alignment: .bottomTrailing) {
+                if let online {
+                    Circle().fill(online ? DeskPalette.success : DeskPalette.dim)
+                        .frame(width: 10, height: 10)
+                        .overlay(Circle().stroke(DeskPalette.paper, lineWidth: 2))
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+struct BroIdentityRow<Trailing: View>: View {
+    let person: PeerPerson
+    let online: Bool?
+    let detail: String
+    let mine: Bool
+    let trailing: Trailing
+
+    init(_ person: PeerPerson, online: Bool? = nil, detail: String, mine: Bool = false,
+         @ViewBuilder trailing: () -> Trailing) {
+        self.person = person
+        self.online = online
+        self.detail = detail
+        self.mine = mine
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            BroAvatar(name: person.name, online: online, mine: mine)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 7) {
+                    Text(verbatim: person.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                        .help(person.name)
+                    if mine { TeamPill("我") }
+                    if let online {
+                        Text(online ? "在线" : "离线").font(.system(size: 12))
+                            .foregroundStyle(online ? DeskPalette.success : DeskPalette.dim).fixedSize()
+                    }
+                }
+                Text(verbatim: detail).font(.system(size: 12)).foregroundStyle(DeskPalette.soft)
+                    .lineLimit(2).help(detail)
+            }
+            Spacer(minLength: 0)
+            trailing
+        }
+        .padding(.vertical, 13)
+        .teamDivider()
+    }
+}
+
+struct BroNetworkStatus: View {
+    @ObservedObject var bro: BroDirectory
+
+    var body: some View {
+        HStack(spacing: 7) {
+            let online = bro.ready && bro.network.running
+            Circle().fill(online ? DeskPalette.success : DeskPalette.dim).frame(width: 7, height: 7)
+            Text(!bro.ready ? "待设置" : !online ? "已离线" : bro.paused ? "已暂停接收" : "本机在线")
+                .font(.system(size: 12))
+                .foregroundStyle(online && !bro.paused ? DeskPalette.success : DeskPalette.soft)
+        }
+    }
+}
+
+/// 公共样式。按钮只提交界面上明确显示和确认的意图。
+struct BroSectionTitle<Trailing: View>: View {
+    let title: String
+    let trailing: Trailing
+    init(_ title: String, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.trailing = trailing()
+    }
+    var body: some View {
+        HStack(spacing: 9) {
+            Text(verbatim: title).font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(DeskPalette.ink).lineLimit(2)
+            Spacer(minLength: 0)
+            trailing
+        }
+    }
+}
+
+struct BroNetworkBanner: View {
+    @EnvironmentObject private var model: WorkspaceModel
+    @ObservedObject var bro: BroDirectory
+
+    var body: some View {
+        if !bro.issue.isEmpty { TeamNotice(bro.issue) }
+        if bro.ready && (!bro.network.running || bro.paused) {
+            HStack(spacing: 12) {
+                Image(systemName: bro.network.running ? "pause.circle" : "wifi.slash")
+                    .foregroundStyle(DeskPalette.soft)
+                Text(bro.network.running ? "已暂停接收咨询。其他人暂时无法向你的布洛提问。" : "连接已关闭，你仍可以查看本机记录。")
+                    .teamCaption()
+                Spacer(minLength: 0)
+                Button(bro.network.running ? "恢复接收" : "开启连接") {
+                    let resume = bro.network.running
+                    _ = model.perform { try bro.manage(resume ? "pause" : "network", ["enabled": resume ? "false" : "true"]) }
+                }.fixedSize()
+            }.padding(14).background(DeskPalette.rail, in: RoundedRectangle(cornerRadius: 12))
+        }
     }
 }

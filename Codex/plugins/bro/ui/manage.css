@@ -118,3 +118,20 @@ textarea.editor{resize:vertical;min-height:66px;max-height:43vh;line-height:1.65
 .project-switch .row{min-width:0;flex:1}
 .project-switch .editor{width:auto;max-width:min(270px,65vw);margin:0;font-weight:500}
 .project-switch .muted{margin:0;font-size:12px}
+.console .nearby{margin-bottom:26px;padding:15px 18px 16px;border-radius:14px;background:var(--paper)}
+.nearby .item:last-child{padding-bottom:0;border-bottom:0}
+.nearby>.subtle{margin:5px 0}
+.console .list-heading{margin:22px 0 12px}
+.console .scope-line{display:flex;align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid var(--rule)}
+.console .nameLink{text-align:left;padding:1px 0;white-space:normal;font-weight:600;font-size:15px}
+.console .nameLink:hover{color:var(--accentText);background:transparent}
+.console .scope-settings{margin-top:20px}
+.console .scope-settings .item{padding-bottom:0}
+.console .pane h1{overflow-wrap:anywhere}
+.console .heading .grow, .console .spread .grow{overflow-wrap:anywhere}
+.console .brand{overflow-wrap:anywhere}
+.sheet [hidden],.console [hidden]{display:none!important}
+.sheet .item{flex-wrap:wrap;min-width:0}
+.sheet .item .row{flex-wrap:wrap}
+.sheet .checkline{overflow-wrap:anywhere}
+@media(max-width:480px){.console .tabs{flex-wrap:wrap}.console .item .grow{min-width:35%}.console .item>.row{margin-left:auto}}

@@ -280,9 +280,9 @@ final class TeamAnswerDesk: ObservableObject {
               let record = inbox.first(where: { $0.id == id }), record.finishedAt == nil,
               record.expiresAt > Date() else { return nil }
         if let applied = record.projectPolicy {
-            guard model.team.policy(for: record.project) == applied, model.team.usesProjectPolicy(record.roleID, project: record.project),
+            guard policy(model, record.project) == applied, model.team.usesProjectPolicy(record.roleID, project: record.project),
                   mayAnswer(record.teamID, record.project, record.requesterID, record.roleID),
-                  model.team.members.contains(where: { $0.id == record.requesterID && $0.online }),
+                  online(model, record.requesterID, record.project),
                   let agent = model.agents.first(where: { $0.id == record.speakerID && $0.enabled && $0.isMine }),
                   agent.revision == record.speakerRevision,
                   record.roleID != TeamRole.contactID || agent.id == model.primary.id else { return nil }
@@ -477,17 +477,15 @@ final class TeamAnswerDesk: ObservableObject {
 
 extension TeamAnswerDesk {
     func canShare(_ document: KnowledgeDocument) -> Bool {
-        guard let model = owner, model.team.project(document.project) != nil else { return false }
+        guard let model = owner, model.bro.enabled ? model.bro.project(named: document.project) != nil :
+              model.team.project(document.project) != nil else { return false }
         return Self.localDocument(document, model: model)
     }
 
     @discardableResult
     func share(documentID: String, version: String, recipient: String?, excerpt: String,
                replacing previousID: String? = nil) throws -> TeamSharedAnswer {
-        guard let model = owner, let identity = model.team.settings, model.team.connected, !model.team.paused,
-              model.team.publishedDirectory.contains(where: \.isContact) else {
-            throw BroError.message("请先连接团队并恢复接收问题。")
-        }
+        guard let model = owner else { throw BroError.message("请打开本机工作区。") }
         let value = excerpt.trimmed
         guard (1...12000).contains(value.count), value.utf8.count <= 48000, !value.contains("\0") else {
             throw BroError.message("请选择 1 至 12,000 字的正文。")
@@ -497,16 +495,35 @@ extension TeamAnswerDesk {
               doc.body.range(of: value, options: .literal) != nil else {
             throw BroError.message("请选择同项目文档里的一段原文。文档若已更改，请重新预览。")
         }
-        let audience: String
-        if let recipient {
-            guard let user = model.team.participants(in: doc.project).first(where: { $0.id == recipient && $0.id != identity.memberID }) else {
-                throw BroError.message("这位同事已经不在团队中。")
+        let authority: String
+        var audience = "项目全组"
+        if model.bro.enabled {
+            guard model.bro.ready, !model.bro.paused, let p = model.bro.project(named: doc.project) else {
+                throw BroError.message("请先确认你在该项目中，并开启接收问题。")
             }
-            audience = user.name
-        } else { audience = "项目全组" }
+            authority = p.authority
+            if let recipient {
+                guard recipient != model.bro.myID, let user = p.members.first(where: { $0.id == recipient }) else {
+                    throw BroError.message("这位同事已不在该项目中。")
+                }
+                audience = user.name
+            }
+        } else {
+            guard let identity = model.team.settings, model.team.connected, !model.team.paused,
+                  model.team.publishedDirectory.contains(where: \.isContact) else {
+                throw BroError.message("请先连接并恢复接收问题。")
+            }
+            authority = identity.teamID
+            if let recipient {
+                guard let user = model.team.participants(in: doc.project).first(where: { $0.id == recipient && $0.id != identity.memberID }) else {
+                    throw BroError.message("这位同事已不在该项目中。")
+                }
+                audience = user.name
+            }
+        }
         var previous: TeamSharedAnswer?
         if let previousID {
-            guard let old = shares.first(where: { $0.id == previousID && $0.active && $0.teamID == identity.teamID &&
+            guard let old = shares.first(where: { $0.id == previousID && $0.active && $0.teamID == authority &&
                 $0.documentID == doc.id && $0.version == version }) else {
                 throw BroError.message("原共享已变化，请刷新后再次确认。")
             }
@@ -515,10 +532,10 @@ extension TeamAnswerDesk {
             previous?.revokedAt = Date()
             previous?.reason = "已调整共享范围"
         }
-        guard !shares.contains(where: { $0.id != previousID && $0.active && $0.teamID == identity.teamID &&
+        guard !shares.contains(where: { $0.id != previousID && $0.active && $0.teamID == authority &&
             $0.documentID == doc.id && (recipient == nil || $0.memberID == nil || $0.memberID == recipient)
         }) else { throw BroError.message("这份知识已有重叠的共享范围。请先撤销旧共享，再调整范围。") }
-        let item = TeamSharedAnswer(id: UUID().uuidString, teamID: identity.teamID, project: doc.project,
+        let item = TeamSharedAnswer(id: UUID().uuidString, teamID: authority, project: doc.project,
                                     memberID: recipient, audience: audience, documentID: doc.id, title: doc.title,
                                     version: version, excerpt: value, createdAt: Date())
         try model.store.transaction {
@@ -576,17 +593,32 @@ extension TeamAnswerDesk {
 // MARK: - 项目默认问答
 
 extension TeamAnswerDesk {
-    private func receiveDirect(_ q: TeamInquiry, model: WorkspaceModel, reply: @escaping (TeamResponse) -> Void) {
-        guard pending.count < 8, model.team.members.contains(where: { $0.id == q.requesterID && $0.online }),
+    private func policy(_ model: WorkspaceModel, _ project: String) -> ProjectPolicy {
+        if model.bro.enabled { return model.bro.project(named: project)?.policy ?? .unconfirmed }
+        return model.team.policy(for: project)
+    }
+
+    private func online(_ model: WorkspaceModel, _ person: String, _ project: String) -> Bool {
+        if model.bro.enabled { return model.bro.online(person, project: project) }
+        return model.team.members.contains(where: { $0.id == person && $0.online })
+    }
+
+    private func receiveDirect(_ q: TeamInquiry, model: WorkspaceModel, routing: String = "", reply: @escaping (TeamResponse) -> Void) {
+        guard pending.count < 8, online(model, q.requesterID, q.project),
               let agent = q.roleID == TeamRole.contactID ? model.primary : model.agent(q.roleID),
-              agent.isMine, agent.enabled else { reply(.init(status: .unavailable)); return }
+              agent.isMine, agent.enabled else {
+            if !routing.isEmpty { _ = endRouting(q.id, result: .init(status: .unavailable)) }
+            reply(.init(status: .unavailable))
+            return
+        }
         let now = Date()
-        let policy = model.team.policy(for: q.project)
+        let policy = policy(model, q.project)
         var entry = TeamIncomingRecord(id: q.id, teamID: q.teamID, project: q.project,
                                        requesterID: q.requesterID, requesterName: q.requesterName,
                                        roleID: q.roleID, roleLabel: q.roleID == TeamRole.contactID ? TeamRole.contact.role : agent.role,
                                        question: q.question, createdAt: now, expiresAt: now.addingTimeInterval(145))
         entry.projectPolicy = policy
+        entry.sentText = routing
         entry.speakerID = agent.id
         entry.speakerRevision = agent.revision
         guard save(entry) else { reply(.init(status: .failed)); return }
@@ -653,7 +685,7 @@ extension TeamAnswerDesk {
 
     private func answerProject(_ id: String, agent: AgentProfile, policy: ProjectPolicy) async {
         guard let model = owner, var record = checked(id) else {
-            finish(id, .stopped, detail: "团队条件已变化。")
+            finish(id, .stopped, detail: "项目授权已变化。")
             return
         }
         let catalog = Array(filteredCatalog(record).prefix(60))
@@ -663,7 +695,7 @@ extension TeamAnswerDesk {
         var config = agent.configuration
         config.workingDirectory = nil
         config.restrictedTeamTurn = true
-        let identity = agent.role.shortened(48)
+        let identity = model.bro.enabled ? "项目问答" : agent.role.shortened(48)
         do {
             for step in 0...1 {
                 try Task.checkCancellation()
@@ -677,7 +709,7 @@ extension TeamAnswerDesk {
                                                      requester: record.requesterName)
                 record.state = .drafting
                 record.detail = step == 0 ? "正在判断工作范围" : "正在根据已共享知识回答"
-                record.sentText += (step == 0 ? "" : "\n\n") + prompt
+                record.sentText += (record.sentText.isEmpty ? "" : "\n\n") + prompt
                 guard save(record), checked(id) != nil else { throw CancellationError() }
                 var result = ""
                 for try await event in model.transport(prompt, config) {
@@ -754,7 +786,7 @@ extension TeamAnswerDesk {
             let message = error.localizedDescription
             let reason: String
             if message.contains("未找到") || message.contains("无法启动") || message.contains("标准适配器") {
-                reason = "请在「我的 Agent」检查模型适配器及默认启动参数。"
+                reason = "请在「我的布洛」检查模型连接。"
             } else if message.contains("超时") {
                 reason = "模型响应超时，请检查本机网络。"
             } else if message.contains("登录") || message.contains("身份验证") {
@@ -764,5 +796,44 @@ extension TeamAnswerDesk {
             }
             notifyRequester(id, .unavailable, reason: reason)
         }
+    }
+}
+
+
+// 先记下咨询，再让受限模型判别范围。分类和最终回复共用一个编号，方便本人追溯。
+extension TeamAnswerDesk {
+    func beginRouting(_ q: TeamInquiry, prompt: String) -> Bool {
+        guard owner != nil, !inbox.contains(where: { $0.id == q.id }) else { return false }
+        var item = TeamIncomingRecord(id: q.id, teamID: "", project: "", requesterID: q.requesterID,
+            requesterName: q.requesterName, roleID: TeamRole.contactID, roleLabel: "联系人问答",
+            question: q.question, createdAt: Date(), expiresAt: Date().addingTimeInterval(150))
+        item.sentText = prompt
+        item.detail = "判断问题范围"
+        return save(item)
+    }
+
+    func endRouting(_ id: String, result: TeamResponse, source: String = "") -> Bool {
+        guard owner != nil, var item = inbox.first(where: { $0.id == id && $0.finishedAt == nil }),
+              item.project.isEmpty, item.teamID.isEmpty else { return false }
+        item.finishedAt = Date()
+        item.sourceTitle = source
+        item.sourceText = source.isEmpty ? "" : result.text
+        item.answer = result.text
+        item.state = result.status == .answered ? .sent : .stopped
+        item.detail = result.source.isEmpty ? "本次咨询已中止" : result.source
+        item.scope = .personal
+        return save(item)
+    }
+
+    func routeToProject(_ q: TeamInquiry, reply: @escaping (TeamResponse) -> Void) {
+        guard let model = owner, let record = inbox.first(where: { $0.id == q.id && $0.finishedAt == nil }),
+              record.teamID.isEmpty, record.project.isEmpty, record.requesterID == q.requesterID,
+              record.question == q.question, !q.teamID.isEmpty, !q.project.isEmpty, q.roleID == TeamRole.contactID,
+              pending.count < 8, mayAnswer(q.teamID, q.project, q.requesterID, q.roleID) else {
+            _ = endRouting(q.id, result: .init(status: .cancelled))
+            reply(.init(status: .denied))
+            return
+        }
+        receiveDirect(q, model: model, routing: record.sentText, reply: reply)
     }
 }

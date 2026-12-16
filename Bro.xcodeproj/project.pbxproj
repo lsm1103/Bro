@@ -25,7 +25,7 @@
 		};
 		A10000000000000000000002 = {
 			isa = PBXGroup;
-			children = (A10000000000000000000004, A10000000000000000000007, A10000000000000000000003,);
+			children = (A10000000000000000000004, A10000000000000000000007, A10000000000000000000026, A10000000000000000000003,);
 			sourceTree = "<group>";
 		};
 		A10000000000000000000003 = {
@@ -67,7 +67,9 @@
 		};
 		A10000000000000000000008 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		A10000000000000000000009 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000014,A10000000000000000000015,); runOnlyForDeploymentPostprocessing = 0; };
-		A10000000000000000000010 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000018,); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000010 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000018,A10000000000000000000027,); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000026 = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = "Scripts/install-update.py"; sourceTree = "<group>"; };
+		A10000000000000000000027 = {isa = PBXBuildFile; fileRef = A10000000000000000000026; };
 		A10000000000000000000011 = {isa = XCLocalSwiftPackageReference; relativePath = "."; };
 		A10000000000000000000012 = {isa = XCSwiftPackageProductDependency; package = A10000000000000000000011; productName = BroStorage; };
 		A10000000000000000000013 = {isa = XCSwiftPackageProductDependency; package = A10000000000000000000011; productName = BroACP; };

@@ -46,6 +46,8 @@ final class TeamHub {
     private var listing: LANListing?
     private var recentApplications: [Date] = []
     private var routes = [String: Route]()
+    var hasActiveRoutes: Bool { !routes.isEmpty }
+    var migrationOnly = false
     private var recent = [String: Date]()
     private var attempts = [String: [Date]]()
     private var heartbeat: Task<Void, Never>?
@@ -111,7 +113,7 @@ final class TeamHub {
             } else if case .claim(let claim) = message, !peer.nonce.isEmpty, Date() < peer.deadline {
                 peer.multiProject = claim.multiProject == true
                 self.authenticate(peer, claim)
-            } else if case .applyNearby(let claim) = message, !peer.nonce.isEmpty, Date() < peer.deadline {
+            } else if !self.migrationOnly, case .applyNearby(let claim) = message, !peer.nonce.isEmpty, Date() < peer.deadline {
                 peer.multiProject = claim.multiProject == true
                 self.applyNearby(peer, claim)
             } else if case .confirmNearby = message, let request = peer.request, request.nearby,
@@ -166,7 +168,7 @@ final class TeamHub {
             if let old = connection(id) { drop(old, "此设备已重新连接。") }
             admit(peer, account)
         } else {
-            guard let token, token.expiry > Date(), token.teamID == team.teamID, claim.invite == token.secret else {
+            guard !migrationOnly, let token, token.expiry > Date(), token.teamID == team.teamID, claim.invite == token.secret else {
                 return drop(peer, fail)
             }
             guard accounts.count < 15, !members.contains(where: { $0.name.caseInsensitiveCompare(claim.name) == .orderedSame }),
@@ -319,12 +321,14 @@ final class TeamHub {
         let visible = projects.filter { $0.includes(recipient) && (modern || $0.id == team.teamID) }
         let rows = members.map { member in
             var value = member
+            if !migrationOnly || (recipient != team.memberID && !member.isHost) { value.transfer = nil }
             if modern && member.id == recipient { value.projects = visible }
             let shared = visible.filter { $0.includes(member.id) }
             value.roles = member.roles.compactMap { role in
                 let allowed = shared.filter { role.isPublished(in: $0.id, teamID: team.teamID) }
                 guard !allowed.isEmpty else { return nil }
                 var copy = role
+                copy.transfer = nil
                 if let access = role.projectAccess {
                     copy.projectAccess = access.filter { key, _ in allowed.contains { $0.id == key } }
                     copy.allowsProjectAI = copy.projectAccess?[team.teamID] ?? copy.projectAccess?.values.first
@@ -368,6 +372,22 @@ final class TeamHub {
 
     private func receive(_ frame: TeamFrame, from sender: String) {
         guard let index = members.firstIndex(where: { $0.id == sender && $0.online }) else { return }
+        if migrationOnly {
+            switch frame {
+            case .publish(let roles, _):
+                if var card = roles.first(where: \.isContact)?.transfer, card.valid, card.person.id == sender {
+                    if sender != team.memberID {
+                        guard let address = connection(sender)?.channel.peerAddress?.0 else { return }
+                        card.address = address
+                    }
+                    members[index].transfer = card
+                    roster()
+                }
+            case .ask(let id, _, _, _, _, _): send(.reply(id, .init(status: .unavailable)), to: sender)
+            default: break
+            }
+            return
+        }
         switch frame {
         case .publish(let roles, let paused):
             guard TeamCheck.valid(roles) else { return }

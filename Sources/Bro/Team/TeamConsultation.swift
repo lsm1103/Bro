@@ -82,10 +82,12 @@ extension TeamCoordinator {
                 } catch { return abortConnection("项目未保存，请检查本机存储。") }
             }
             members = values.map { var row = $0; row.projects = nil; return row }
+            if model?.usesBro == true { model?.bro.migratedRoster() }
             pruneAuthorizations()
             model?.objectWillChange.send()
             if !me.isHost, incoming != nil && before != projects { updatePublications() }
         case let .deliver(envelope, revision):
+            if model?.usesBro == true { outbound(.reply(envelope.id, .init(status: .unavailable))); return }
             guard envelope.teamID == me.teamID, allows(envelope.requesterID, in: envelope.project),
                   UUID(uuidString: envelope.id) != nil, TeamCheck.question(envelope.question),
                   members.contains(where: { $0.id == envelope.requesterID && $0.name == envelope.requesterName && $0.online }),
@@ -129,6 +131,9 @@ extension TeamCoordinator {
 
     func request(id: String, project: String, role: AgentProfile, question: String,
                  automatic: Bool, review: @escaping () -> Void) async throws -> TeamResponse {
+        if let bro = model?.bro, bro.enabled {
+            return try await bro.request(id: id, project: project, role: role, question: question, automatic: automatic, review: review)
+        }
         guard connected, active, self.project(project) != nil,
               let member = participants(in: project).first(where: { "lan." + $0.id == role.personID && $0.id != settings?.memberID }),
               member.online, !member.paused,

@@ -24,6 +24,7 @@ struct CodexRequest: Codable {
     var control: BroControl?
     var pluginHost: ACPProvider?
     var background: Bool?
+    var consoleVersion: Int?
     var host: ACPProvider { pluginHost ?? .codex }
 }
 
@@ -122,6 +123,7 @@ final class CodexService {
     }
 
     private func directory(full: Bool, scope: String?, host: ACPProvider) -> Output {
+        if model.bro.enabled { return broDirectory(full: full, scope: scope, host: host) }
         var output: Output = ["workspace": workspace, "projects": model.projects]
         let team = model.team
         let boundProject = scope.flatMap { key in
@@ -224,6 +226,7 @@ final class CodexService {
 
     private func turnContent(_ user: ChatMessage, in s: ChatSession, trim: Bool) -> Output {
         var data: Output = ["turn": user.turnID, "mode": user.mode.rawValue, "question": user.text]
+        if let project = user.broProject { data["project"] = project }
         let messages = (model.histories[s.id] ?? []).filter { $0.turnID == user.turnID && !$0.isStreaming && !$0.interrupted }
         let records = model.records.filter { $0.sessionID == s.id && $0.turnID == user.turnID }
         if blocked(user, in: s) {
@@ -261,7 +264,7 @@ final class CodexService {
         }
         let answered = Set(replies.compactMap { $0["id"] as? String })
         data["missing"] = (user.codexQuestions ?? []).filter { !answered.contains($0.id) }.map {
-            model.agent($0.id, project: s.project)?.label ?? $0.id
+            model.agent($0.id, project: user.broProject ?? s.project)?.label ?? $0.id
         }
         return data
     }
@@ -282,13 +285,13 @@ final class CodexService {
     private func context(_ user: ChatMessage, in s: ChatSession, roles: [AgentProfile]) -> TurnContext {
         var original = s
         original.mode = user.mode
+        original.project = user.broProject ?? s.project
         return TurnContext(session: original, id: user.turnID, question: user.text, host: model.primary,
                            choices: roles, targets: roles, prior: [], priorGrants: [])
     }
 
     private func start(_ r: CodexRequest) async throws -> Output {
-        guard let project = r.project, model.projects.contains(project),
-              let request = r.requestId, !request.trimmed.isEmpty, request.count <= 80,
+        guard let request = r.requestId, !request.trimmed.isEmpty, request.count <= 80,
               let mode = ChatMode(rawValue: r.mode ?? ""), mode != .solo,
               let queries = r.questions, (1...3).contains(queries.count),
               Set(queries.map(\.id)).count == queries.count,
@@ -298,11 +301,19 @@ final class CodexService {
             throw BroError.message("项目、人数或子问题不符合要求。直接对话点名一位，多方讨论需要两到三位回答同一问题。")
         }
         let existing = try bound(r)
+        let project = try questionProject(r, queries: queries, mode: mode)
+        let live = model.bro.enabled
         let roles = try queries.map { q -> AgentProfile in
-            guard let role = model.agent(q.id, project: project), role.enabled, !(existing?.excludedIDs.contains(role.id) ?? false) else {
-                throw BroError.message("有角色不可用或已被移出本会话，请重新查看角色目录。")
+            guard let role = model.agent(q.id, project: project), role.enabled, !(existing?.excludedIDs.contains(role.id) ?? false),
+                  !(existing?.excludedIDs.contains(q.id) ?? false) else {
+                throw BroError.message("对方当前无法接收本次提问，请重新查看联系人及项目。")
             }
-            if role.isRemote {
+            if live {
+                guard role.isRemote, role.id == q.id else { throw BroError.message("请从最新目录选择要咨询的人。") }
+                guard mode != .auto || model.bro.canAuto(role, project: project) else {
+                    throw BroError.message("请明确点名，或在对应项目中开启自动咨询。")
+                }
+            } else if role.isRemote {
                 guard model.team.project(project) != nil else {
                     throw BroError.message("该成员只能接收所属团队项目的咨询。")
                 }
@@ -317,11 +328,11 @@ final class CodexService {
         var s = existing ?? ChatSession(title: title, project: project, codexKey: UUID().uuidString, codexScope: r.scope,
                                         pluginHost: r.host)
         let background = r.background == true && mode == .direct && roles.first?.isRemote == true
-        guard s.project == project else {
+        guard live || s.project == project else {
             throw BroError.message("项目与当前会话不符或上一轮仍在进行。")
         }
         if let prior = model.histories[s.id]?.first(where: { $0.codexRequestID == request }) {
-            guard prior.codexQuestions == queries && prior.mode == mode else {
+            guard prior.codexQuestions == queries && prior.mode == mode && (prior.broProject ?? s.project) == project else {
                 throw BroError.message("该请求编号已使用，请为新问题换一个编号。")
             }
             if background {
@@ -337,7 +348,7 @@ final class CodexService {
             ? zip(roles, queries).map { "\($0.role) · \($1.question)" }.joined(separator: "\n")
             : queries[0].question
         let user = ChatMessage(sessionID: s.id, turnID: UUID().uuidString, text: text, kind: .user, mode: mode,
-                               codexRequestID: request, codexQuestions: queries)
+                               codexRequestID: request, codexQuestions: queries, broProject: live ? project : nil)
         let ctx = context(user, in: s, roles: roles)
         try model.store.transaction {
             try model.store.put(s, in: .sessions, id: s.id)
@@ -376,7 +387,7 @@ final class CodexService {
         let initial = (user.codexQuestions ?? []).compactMap { q -> TurnReply? in
             guard let log = logs.first(where: { $0.agentID == q.id && $0.stage == .consult && $0.audience == .selected }),
                   let item = model.histories[s.id]?.first(where: { $0.auditID == log.id && !$0.isStreaming && !$0.interrupted }),
-                  let role = model.agent(q.id, project: s.project), role.enabled, item.authorRevision == role.revision,
+                  let role = model.agent(q.id, project: user.broProject ?? s.project), role.enabled, item.authorRevision == role.revision,
                   !s.excludedIDs.contains(q.id) else { return nil }
             return TurnReply(role: role, text: item.text, logID: log.id, audience: .selected)
         }

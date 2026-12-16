@@ -102,6 +102,9 @@ final class CodexBridge: @unchecked Sendable {
             defer { delivery.ready.signal() }
             let result: [String: Any]
             do {
+                if service.model.bro.enabled, ["control","workspace"].contains(request.action), request.consoleVersion != 8 {
+                    throw BroError.message("布洛已更新。请关闭旧页面，在 Codex 中重新打开布洛。若仍显示此提示，请在方便时重新启动 Codex。")
+                }
                 result = try await service.run(request)
             } catch {
                 // 不把数据库路径、原始适配器错误或系统详情送回宿主。

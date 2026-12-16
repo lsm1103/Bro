@@ -22,6 +22,7 @@ struct TeamMember: Codable, Identifiable, Hashable {
     // 只有接收者自己的目录行带有这一份授权清单。旧版会忽略新增字段。
     var projects: [TeamProject]?
     var multiProject: Bool?
+    var transfer: PeerCard?
     var broName: String { roles.first(where: \.isContact)?.broName ?? savedBroName ?? "\(name)的布洛" }
 
     var valid: Bool {
@@ -43,6 +44,7 @@ struct TeamRole: Codable, Identifiable, Hashable {
     var broName: String?
     // 项目编号 -> 是否允许自主咨询。旧角色只属于旧版默认项目。
     var projectAccess: [String: Bool]?
+    var transfer: PeerCard?
 
     func isPublished(in id: String, teamID: String) -> Bool {
         if let projectAccess { return projectAccess[id] != nil }

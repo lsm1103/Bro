@@ -211,6 +211,7 @@ struct TeamIncomingRecord: Identifiable, Codable, Hashable {
     var status: String { state.rawValue }
     var canReview: Bool { state == .reviewing && expiresAt > Date() }
     var method: String {
+        if teamID.isEmpty && project.isEmpty { return detail.isEmpty ? "联系人问答" : detail }
         if let policy = projectPolicy {
             if state == .sent { return detail }
             return scope?.title ?? policy.work.title

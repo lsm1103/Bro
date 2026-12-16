@@ -53,6 +53,15 @@ final class LANChannel {
         try self.init(endpoint: service.endpoint, pin: pin)
     }
 
+    convenience init(nearbyPerson endpoint: NWEndpoint, pin: String) throws {
+        guard case let .service(_, type, domain, _) = endpoint,
+              type == "_bro-peer._tcp" || type == "_bro-peer._tcp.",
+              domain == "local." || domain == "local" else {
+            throw LANError("没有找到本机附近的布洛。")
+        }
+        try self.init(endpoint: endpoint, pin: pin)
+    }
+
     private convenience init(endpoint: NWEndpoint, pin: String) throws {
         guard pin.utf8.count == 64, pin.utf8.allSatisfy({
             (48...57).contains($0) || (97...102).contains($0)

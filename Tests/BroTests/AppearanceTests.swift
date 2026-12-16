@@ -39,8 +39,7 @@ final class AppearanceTests: XCTestCase {
         host.frame = rect
         window.contentView = host
         defer { window.close() }
-        let names = ["会话", "角色", "团队", "知识库", "授权", "读取记录"]
-        for (idx, page) in Page.allCases.enumerated() {
+        for page in Page.allCases {
             model.page = page
             window.appearance = NSAppearance(named: .aqua)
             try await Task.sleep(for: .milliseconds(90))
@@ -50,7 +49,7 @@ final class AppearanceTests: XCTestCase {
             if let path {
                 let folder = URL(fileURLWithPath: path)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                try capture(host, at: folder.appendingPathComponent(names[idx] + ".png"))
+                try capture(host, at: folder.appendingPathComponent(page.title + ".png"))
                 if page == .chat {
                     window.appearance = NSAppearance(named: .darkAqua)
                     try await Task.sleep(for: .milliseconds(100))

@@ -1,5 +1,5 @@
 #!/bin/bash
-# 双击只为当前用户安装。保留旧工作区与团队配对，不会退出 Codex 或终止正在运行的客户端。
+# 双击只为当前用户安装。保留旧工作区和配对，不会退出 Codex 或终止正在运行的客户端。
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
@@ -27,7 +27,7 @@ if "$verify_only"; then
     fi
 fi
 if [[ ! -f "$src/Contents/MacOS/Bro" || ! -f Scripts/codex-plugin.sh || ! -d Codex/plugins/bro || ! -d Claude || ! -d Antigravity ]]; then
-    echo "请完整解压团队内测包，保留安装程序旁的文件和目录。" >&2
+    echo "请完整解压布洛内测包，保留安装程序旁的文件和目录。" >&2
     exit 1
 fi
 if ! /usr/bin/python3 -I -B -c 'import sys; assert sys.version_info >= (3, 9)' 2>/dev/null; then
@@ -115,6 +115,6 @@ if [[ "$host" != antigravity ]] && ! command -v "$adapter" >/dev/null; then
     fi
 fi
 open "$dest" --args --bro-personal --bro-setup "$host"
-echo "在布洛窗口确认允许 $name 连接，然后选择附近的项目组。已加入的同事无需重新申请。"
+echo "在布洛窗口确认允许 $name 连接。首次使用时设置名字，在「联系人」核对号码，再从「我的项目」邀请对方。原有项目无需重新申请。"
 if [[ "$host" == codex ]]; then echo "在 Codex 左栏打开「布洛」。如果左栏还没更新，请在方便时重新打开 Codex。"; fi
 echo "打开 $name 的新会话，输入「用布洛看看谁在线」。"

@@ -128,3 +128,4 @@ details[open]>summary>.arrow{transform:rotate(90deg)}
  .workspace .state{display:none}
 }
 @media(max-width:356px){.thread{padding:12px}.thread .toolbar{gap:4px}.thread .toolbar h2{font-size:14px}.answer{padding:0 10px}.thread .toolbar .tag{display:none}.speaker .identity{gap:5px}.answer .speaker .copy,.answer .speaker .source{padding-left:0}}
+.turn .scope{max-width:38%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dim);font-size:12px}

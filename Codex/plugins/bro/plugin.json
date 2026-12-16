@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "bro",
-  "version": "0.7.0",
-  "description": "在当前会话中向本机角色或同一局域网团队的同事提问。支持自主咨询、点名和多方讨论。由本机布洛统一管理团队连接、授权和读取记录。",
+  "version": "0.8.1",
+  "description": "在当前会话中直接问联系人或共同项目的同事。支持自主咨询、点名提问和多方讨论。授权和读取记录与本机布洛同步。",
   "author": { "name": "布洛" },
   "extensions": {
     "com.openai": {
@@ -10,15 +10,15 @@
       "interface": {
         "displayName": "布洛",
         "shortDescription": "在当前会话里找合适的工作伙伴一起解决问题",
-        "longDescription": "从左栏管理团队、项目、我的 Agent、知识库、共享和读取记录。任意会话里直接问同事，未授权资料保持私有。由同一台 Mac 上的布洛客户端处理请求。",
+        "longDescription": "从左栏管理我的布洛、联系人、项目、知识库、共享和读取记录。同一项目的成员可以直接互问项目问题。个人信息仅向你授权的联系人开放。",
         "developerName": "布洛",
         "category": "Productivity",
         "brandColor": "#28635B",
         "composerIcon": "./assets/logo.png",
         "logo": "./assets/logo.png",
         "defaultPrompt": [
-          "用布洛问后端，交卷超时后要换提交编号吗？",
-          "请布洛的产品和后端一起讨论，连续失败两次如何处理？",
+          "看看布洛里谁和我有共同项目",
+          "用布洛问小林，交卷超时后要换提交编号吗？",
           "在布洛里看看本次协作记录"
         ]
       }

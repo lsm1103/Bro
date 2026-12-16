@@ -18,7 +18,8 @@ private final class LaunchState: ObservableObject {
             let location = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                        appropriateFor: nil, create: true)
             var url = LocalStore.dataRoot(in: location)
-            var usePersonal = UserDefaults.standard.bool(forKey: "usePersonalWorkspace")
+            let lastWorkspace = UserDefaults.standard.object(forKey: "usePersonalWorkspace") as? Bool
+            var usePersonal = lastWorkspace ?? true
             var remember = true
             if ProcessInfo.processInfo.arguments.contains("--bro-personal"),
                UserDefaults.standard.object(forKey: "usePersonalWorkspace") == nil {
@@ -41,15 +42,22 @@ private final class LaunchState: ObservableObject {
             let requested = args.firstIndex(of: "--bro-setup").flatMap { index in
                 args.indices.contains(index + 1) ? ACPProvider(rawValue: args[index + 1]) : nil
             }
-            let active = try WorkspaceModel(root: url, demo: !usePersonal, rememberChoice: remember, initialProvider: requested)
+            let active = try WorkspaceModel(root: url, demo: !usePersonal, rememberChoice: remember, initialProvider: requested, usesBro: true)
             if let requested {
-                active.page = .team
+                active.page = active.bro.ready ? .team : .agents
                 active.setupHost = requested
+            } else if !active.isDemo && !active.bro.ready {
+                active.page = .agents
             }
             model = active
             DeskDelegate.workspace = active
-            badge = active.team.$pending.combineLatest(active.team.desk.$inbox)
-                .map { $0.count + $1.filter(\.canReview).count }
+            let invitations = active.bro.$network.map { peers in
+                peers.$invitations.combineLatest(peers.$requests).map { invites, requests in
+                    invites.filter(\.incoming).count + requests.filter { !$0.confirmed }.count
+                }
+            }.switchToLatest()
+            badge = invitations.combineLatest(active.team.desk.$inbox)
+                .map { $0 + $1.filter(\.canReview).count }
                 .removeDuplicates()
                 .sink { count in NSApp?.dockTile.badgeLabel = count > 0 ? String(count) : nil }
             if Bundle.main.bundleIdentifier == "com.tongzhuo.workspace" {
@@ -61,8 +69,10 @@ private final class LaunchState: ObservableObject {
             } else {
                 active.codexConnectionIssue = "调试工作区不开放 Codex 连接。"
             }
+            active.updates.start(model: active)
             failure = nil
         } catch {
+            BroUpdates.launchFailed()
             failure = error.localizedDescription
         }
     }
@@ -74,11 +84,12 @@ private final class DeskDelegate: NSObject, NSApplicationDelegate {
     static var restore: (() -> Void)?
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.regular)
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        if !BroUpdates.backgroundRestart { NSApplication.shared.activate(ignoringOtherApps: true) }
     }
     // 团队在线时允许关闭主窗口。显式退出布洛、停止团队服务或睡眠仍会中断连接。
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         guard let team = Self.workspace?.team else { return true }
+        if let model = Self.workspace, model.bro.enabled { return !model.bro.network.running && !model.bro.busy }
         return !(team.connected || team.busy || team.local?.resume == true)
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -87,6 +98,7 @@ private final class DeskDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationWillTerminate(_ notification: Notification) {
         Self.workspace?.cancelAll()
+        Self.workspace?.bro.shutdown()
         Self.workspace?.team.resetNetwork()
     }
 }
@@ -127,7 +139,7 @@ struct BroApp: App {
         .defaultSize(width: 1130, height: 774)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("新建会话") { state.model?.newSession() }.keyboardShortcut("n")
+                Button("新建会话") { state.model?.newSession(project: state.model?.isDemo == true ? nil : "") }.keyboardShortcut("n")
                 Button("搜索会话") { state.model?.searchVisible = true }.keyboardShortcut("f")
             }
             CommandGroup(replacing: .appSettings) {

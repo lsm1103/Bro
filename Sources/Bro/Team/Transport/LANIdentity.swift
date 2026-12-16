@@ -12,6 +12,13 @@ struct LANError: LocalizedError {
 struct LANIdentity {
     let value: sec_identity_t
     let pin: String
+    private let deviceKey: P256.Signing.PrivateKey
+
+    // 双向联系人握手用同一把证书密钥证明发起方身份，私钥不离开本机。
+    var publicKey: Data { deviceKey.publicKey.x963Representation }
+    func proof(for challenge: Data) throws -> Data {
+        try deviceKey.signature(for: challenge).rawRepresentation
+    }
 
     init(directory: URL) throws {
         let privateKey: P256.Signing.PrivateKey
@@ -30,6 +37,7 @@ struct LANIdentity {
               let pin = Self.fingerprint(certificate) else { throw error }
         self.value = value
         self.pin = pin
+        self.deviceKey = privateKey
     }
 
     /// 只固定服务端公钥。同一密钥续签证书后，已配对的设备仍然可以验证身份。

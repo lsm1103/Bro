@@ -13,7 +13,7 @@ if [[ "$version" != "$plugin" || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; th
 fi
 work="$(mktemp -d "$PWD/.build/ship.XXXXXX")"
 trap 'if [[ "$work" == "$PWD"/.build/ship.?????? ]]; then rm -rf "$work"; fi' EXIT
-name="布洛-$version-团队内测"
+name="布洛-$version-内测"
 bundle="$work/$name"
 plug="$work/布洛-Codex插件"
 source="$work/布洛-源码"

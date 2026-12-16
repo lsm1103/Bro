@@ -23,7 +23,10 @@ struct BroControl: Codable {
 }
 
 extension CodexService {
-    var consoleContext: String { model.codexControlID + "." + (model.team.settings?.teamID ?? "none") }
+    var consoleContext: String {
+        if model.bro.enabled { return model.codexControlID + ".8." + model.bro.myID }
+        return model.codexControlID + "." + (model.team.settings?.teamID ?? "none")
+    }
     var staleConsole: BroError { .message("状态已变化，请刷新布洛页面后重试。") }
 
     func manage(_ input: BroControl, expected: String?) throws -> Output {
@@ -39,17 +42,30 @@ extension CodexService {
         if input.op == "state" {
             guard model.managedByCodex else {
                 return ["managed": false, "pending": model.codexManagementRequested, "workspace": workspace,
-                        "consoleVersion": 5, "roles": [Output]()]
+                        "consoleVersion": model.usesBro ? 8 : 5, "roles": [Output]()]
             }
             return consoleState()
         }
         guard model.managedByCodex, expected == "personal", input.context == consoleContext else { throw staleConsole }
+        if model.bro.enabled, input.op == "update", input.fields == ["kind": "editing"] {
+            model.updates.noteEditing()
+            return ["received":true]
+        }
         if input.op == "detail" { return try detail(input) }
         if input.op == "disconnect" {
             try model.rememberCodex(false)
-            return ["managed": false, "workspace": "personal", "consoleVersion": 5, "roles": [Output]()]
+            return ["managed": false, "workspace": "personal", "consoleVersion": model.usesBro ? 8 : 5, "roles": [Output]()]
         }
         guard model.panel == nil else { throw BroError.message("请先完成布洛客户端中正在编辑的内容。") }
+        if model.bro.enabled {
+            switch input.op {
+            case "project", "saveNote", "deleteNote", "index": try editLocal(input)
+            case "revokeShare", "revokeRule", "revokeLocal", "reply", "reject": try editSharing(input)
+            case "update": try model.updates.manage(input.fields)
+            default: try model.bro.manage(input.op, input.fields)
+            }
+            return consoleState()
+        }
         switch input.op {
         case "project", "saveNote", "deleteNote", "agent", "index":
             try editLocal(input)
@@ -77,7 +93,7 @@ extension CodexService {
             let alert = NSAlert()
             alert.messageText = "允许 Codex 里的布洛管理你的工作区？"
             alert.informativeText = (wasDemo ? "将从演示切换到我的工作区。" : "") +
-                "同一系统用户下的本机程序可管理布洛的团队、知识、共享和记录。对话里的 AI 只收到目录及其咨询结果。首次连接后，项目问题默认由主助手直接回答，可能产生模型用量。个人资料默认不共享，可随时调整。"
+                "同一系统用户下的本机程序可管理布洛的联系人、项目、知识、共享和记录。对话里的 AI 只收到目录及其咨询结果。首次连接后，项目问题默认由你的布洛直接回答，可能产生模型用量。个人资料默认不共享，可随时调整。"
             alert.addButton(withTitle: "允许并记住")
             alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
             guard alert.runModal() == .alertFirstButtonReturn, token == model.codexControlID,
@@ -242,8 +258,8 @@ extension CodexService {
                       TeamSharedAnswer.version(of: stored) == fields["version"] else { throw staleConsole }
                 doc = stored
             } else {
-                let project = try input.text("project", max: 48)
-                guard model.projects.contains(project) else { throw staleConsole }
+                let project = try input.text("project", max: 48, optional: model.bro.enabled)
+                guard model.projects.contains(project) || (model.bro.enabled && project.isEmpty) else { throw staleConsole }
                 doc = KnowledgeDocument(title: "", body: "", project: project)
             }
             if input.op == "deleteNote" {
@@ -317,7 +333,8 @@ extension CodexService {
             model.revoke(ids: [key])
             guard !model.grants.contains(where: { $0.id == key && $0.active }) else { throw staleConsole }
         case "reply", "reject":
-            guard let item = desk.inbox.first(where: { $0.id == key }), item.canReview, item.teamID == team.settings?.teamID else {
+            guard let item = desk.inbox.first(where: { $0.id == key }), item.canReview,
+                  item.teamID == (model.bro.enabled ? model.bro.project(named: item.project)?.authority : team.settings?.teamID) else {
                 throw BroError.message("咨询已结束。请刷新读取记录。")
             }
             if input.op == "reject" { desk.reject(key) }
