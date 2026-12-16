@@ -391,7 +391,7 @@ final class TeamIntegrationTests: XCTestCase {
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
             let script = """
-            import sys, pathlib, json, signal
+            import sys, pathlib, json, signal, time
             signal.alarm(12)
             sys.path.insert(0, sys.argv[1])
             import server
@@ -404,6 +404,14 @@ final class TeamIntegrationTests: XCTestCase {
             data = {"workspace":"personal","project":role["project"],"mode":"direct","requestId":"one",
                     "questions":[{"id":role["id"],"question":"R17 编号"}]}
             answer = call("bro_ask",data)
+            receipt = answer["structuredContent"]
+            deadline = time.monotonic() + 4
+            while answer["structuredContent"].get("pending"):
+                assert time.monotonic() < deadline, "未收到对应轮次的加密回复"
+                time.sleep(.025)
+                answer = call("bro_session",{"workspace":"personal","session":receipt["session"],"turn":receipt["turn"]})
+                for field in ("session", "turn"):
+                    assert answer["structuredContent"][field] == receipt[field]
             assert "授权事实" in answer["content"][0]["text"]
             assert "BK473S" in answer["structuredContent"]["replies"][0]["text"]
             page = call("bro_session",{"workspace":"personal","session":answer["structuredContent"]["session"]})["structuredContent"]

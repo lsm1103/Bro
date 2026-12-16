@@ -51,6 +51,13 @@ def check(root):
                 call("bro_ask", dict(args, project=prior), denied=True)
                 call("bro_ask", dict(args, mode="auto"), denied=True)
                 reply = call("bro_ask", args)
+                receipt = (reply["session"], reply["turn"])
+                deadline = time.monotonic() + 4
+                while reply.get("pending"):
+                    assert time.monotonic() < deadline, "本项目的答复未能按时送达"
+                    time.sleep(.025)
+                    reply = call("bro_session", dict(context, session=receipt[0], turn=receipt[1]))
+                    assert (reply["session"], reply["turn"]) == receipt
                 assert reply["project"] == project and reply["replies"][0]["text"] == "采用双栏。"
                 assert call("bro_ask", args)["turn"] == reply["turn"]
                 linked = call("bro_status", context)
