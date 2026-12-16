@@ -1,0 +1,388 @@
+import { line, person } from "./ledger.js";
+import { id, check, uuid } from "./identity.js";
+import { now, label } from "./store.js";
+import { adapters } from "./acp.js";
+export const fields = {
+  identity: "个人介绍",
+  job: "职位和职责",
+  skills: "专业能力",
+  status: "工作状态",
+  time: "当地时间",
+  device: "设备概况",
+  knowledge: "个人知识",
+};
+export const policy = {
+  work: "automatic",
+  other: "deny",
+  files: "deny",
+  personal: "deny",
+  purpose: "",
+};
+export class Workspace {
+  context = id();
+  waiting = new Map();
+  constructor(store, net, model) {
+    this.store = store;
+    this.s = store.s;
+    this.net = net;
+    this.model = model;
+  }
+  group(name) {
+    return this.net.s.projects.find((p) => label(p) === name);
+  }
+  active(g, m) {
+    const p = this.net.project(g.pid),
+      n = this.s.notes.find((n) => n.id === g.document);
+    return !!(
+      !g.revoked &&
+      p &&
+      p.memberships[this.net.me.id] === g.owner &&
+      n?.version === g.version &&
+      this.store.unchanged(n) &&
+      (g.member === "all" ||
+        ((!m || g.member === m) && p.memberships[g.member] === g.membership))
+    );
+  }
+  audit(offset = 0) {
+    return {
+      total: this.s.logs.length,
+      items: this.s.logs
+        .slice(offset, offset + 80)
+        .map(({ draft, answer, material, catalog, ...a }) => a),
+    };
+  }
+  state(host) {
+    const s = this.s,
+      net = this.net,
+      me = net.me,
+      l = net.s;
+    const base = {
+      workspace: "personal",
+      standalone: true,
+      hostName: host,
+      consoleVersion: 8,
+      roles: [],
+      managed: !!s.managed[host],
+      pending: false,
+    };
+    if (!base.managed) return base;
+    const row = (m, pid) => ({
+      ...m,
+      mine: m.id === me.id,
+      online: m.id === me.id || net.ready(m.id, pid),
+      bound: !!l.links[m.id]?.bindingID,
+      projects: net.common(m.id).map(label),
+    });
+    return {
+      ...base,
+      context: this.context,
+      profile: {
+        ...me,
+        ready: person(me),
+        paused: !!s.paused,
+        running: !!net.server,
+        visible: l.visible,
+        provider: s.provider,
+        providerID: s.provider,
+        issue: net.issue || "",
+      },
+      contacts: Object.values(l.links)
+        .filter((c) => c.bindingID)
+        .map((c) => row(c.card.person)),
+      nearby: [...net.near.values()]
+        .filter((c) => !l.links[c.person.id]?.bindingID)
+        .map((c) => row(c.person)),
+      requests: net.requests.map((r) => ({
+        id: r.id,
+        person: r.card.person,
+        code: r.code,
+        incoming: !r.target,
+        confirmed: !!r.confirmed,
+      })),
+      invitations: l.invites
+        .filter((i) => i.consent === undefined)
+        .map((i) => ({
+          ...i,
+          project: i.name,
+          person: l.links[i.member].card.person,
+        })),
+      personalFields: Object.entries(fields).map(([id, title]) => {
+        const g = s.fields[id] || {},
+          live = ["time", "device"].includes(id);
+        return {
+          id,
+          title,
+          live,
+          detail: live
+            ? id === "time"
+              ? "当前时间和时区"
+              : "仅系统、处理器和内存"
+            : "只使用你主动填写的内容",
+          value: g.value || "",
+          audience: g.audience || "none",
+          members: Object.keys(g.members || {}).filter(
+            (m) => g.members[m] === l.links[m]?.bindingID,
+          ),
+        };
+      }),
+      projects: s.local.map((name) => {
+        const p = this.group(name);
+        return {
+          name,
+          id: p?.id || "",
+          revision: p?.revision || "",
+          mine: !p || p.ownerID === me.id,
+          shared: !!p,
+          ownerID: p?.ownerID,
+          memberIDs: Object.keys(p?.memberships || { [me.id]: 1 }),
+          members: (p?.members || [me]).map((m) => row(m, p?.id)),
+          notes: s.notes.filter((n) => n.project === name).length,
+          policy: s.policies[p?.id] || policy,
+          autoConsult: !!s.auto[p?.id],
+        };
+      }),
+      knowledge: s.notes.map(({ digest, ...n }) => ({
+        ...n,
+        shareable: !!this.group(n.project),
+      })),
+      grants: s.shares.map(({ excerpt, ...g }) => ({
+        ...g,
+        active: this.active(g),
+        reason: g.revoked ? "已撤销" : "成员资格或文档已变化",
+      })),
+      audit: this.audit().items,
+      auditTotal: s.logs.length,
+      waiting: this.waiting.size,
+    };
+  }
+  detail(f) {
+    const s = this.s;
+    if (f.kind === "logPage") return this.audit(Number(f.id));
+    if (f.kind === "note") {
+      const n = s.notes.find((n) => n.id === f.id);
+      check(this.store.unchanged(n), "文件已变化，请重新索引");
+      return {
+        ...n,
+        body: this.store.body(n),
+        shareable: !!this.group(n.project),
+      };
+    }
+    if (f.kind === "share") {
+      const g = s.shares.find((g) => g.id === f.id);
+      check(g);
+      return { answer: g.excerpt, material: g.title };
+    }
+    const a = s.logs.find((a) => a.id === f.id && a.direction === f.kind);
+    check(a);
+    return a;
+  }
+  async control(host, { op, context, fields: f = {} }) {
+    const s = this.s,
+      n = this.net,
+      l = n.s,
+      m = f.id,
+      enabled = f.enabled === "true";
+    if (op === "state") return this.state(host);
+    if (op === "connect") {
+      s.managed[host] = true;
+      this.store.save();
+      return this.state(host);
+    }
+    check(s.managed[host] && context === this.context, "工作区已变化，请刷新");
+    if (op === "detail") return this.detail(f);
+    const p = this.group(f.project);
+    const group = () => {
+      check(p && p.revision === f.revision, "项目已变化，请刷新");
+      return p.id;
+    };
+    switch (op) {
+      case "disconnect":
+        s.managed[host] = false;
+        break;
+      case "profile": {
+        const value = {
+          id: n.me.id,
+          name: f.name.trim(),
+          broName: f.broName.trim(),
+        };
+        check(person(value), "请填写姓名和布洛名，每项最多 24 字");
+        Object.assign(n.me, value);
+        l.visible = f.visible === "true";
+        for (const g of l.projects.filter((g) => g.ownerID === n.me.id))
+          Object.assign(
+            g.members.find((a) => a.id === n.me.id),
+            value,
+          );
+        if (n.server) n.advertise();
+        else await n.start(n.local);
+        n.changed();
+        break;
+      }
+      case "network":
+        l.running = enabled;
+        if (enabled) await n.start(n.local);
+        else n.stop();
+        break;
+      case "pause":
+        s.paused = enabled;
+        break;
+      case "provider":
+        check(Object.hasOwn(adapters, f.provider));
+        if (f.kind === "test") await this.model(f.provider);
+        else s.provider = f.provider;
+        break;
+      case "update":
+        check(f.kind === "editing");
+        return {};
+      case "personal": {
+        check(
+          Object.hasOwn(fields, f.kind) &&
+            ["none", "all", "selected"].includes(f.audience),
+        );
+        const members = {};
+        if (f.audience === "selected")
+          for (const key of f.members.split(",")) {
+            check(uuid(key) && l.links[key]?.bindingID);
+            members[key] = l.links[key].bindingID;
+          }
+        s.fields[f.kind] = { members, value: f.value, audience: f.audience };
+        break;
+      }
+      case "bind":
+        n.connect(n.near.get(m));
+        break;
+      case "confirm":
+        n.confirm(m, f.code);
+        break;
+      case "refuse": {
+        const r = n.requests.find((r) => r.id === m);
+        check(r);
+        r.send("declined");
+        r.socket.end();
+        break;
+      }
+      case "unbind":
+        check(uuid(m) && l.links[m]?.bindingID);
+        n.unbind(m);
+        n.changed();
+        break;
+      case "project":
+        check(
+          line(f.project, 48) && !s.local.includes(f.project),
+          "项目名重复或无效",
+        );
+        s.local.push(f.project);
+        break;
+      case "invite": {
+        check(
+          person(n.me) &&
+            s.local.includes(f.project) &&
+            uuid(m) &&
+            l.links[m]?.bindingID,
+        );
+        n.invite(p ? group() : n.create(f.project).id, m);
+        break;
+      }
+      case "withdraw":
+      case "accept":
+      case "decline":
+        n.decide(m, op);
+        break;
+      case "removeMember":
+      case "stopProject":
+      case "leaveProject": {
+        const pid = group();
+        check(
+          (op === "leaveProject") === (p.ownerID !== n.me.id) &&
+            (op !== "removeMember" || m !== n.me.id),
+        );
+        n.remove(pid, op === "removeMember" ? m : n.me.id);
+        break;
+      }
+      case "auto":
+        s.auto[group()] = enabled;
+        break;
+      case "policy": {
+        const { work, other, files, personal, purpose } = f;
+        check(
+          ["manual", "review", "automatic"].includes(work) &&
+            [other, files, personal].every((v) => ["deny", "ask"].includes(v)),
+        );
+        s.policies[group()] = { work, other, files, personal, purpose };
+        break;
+      }
+      case "index":
+      case "saveNote":
+      case "deleteNote":
+        this.store.edit(op, f);
+        break;
+      case "revokeShare": {
+        const g = s.shares.find((a) => a.id === m);
+        check(g);
+        g.revoked = true;
+        break;
+      }
+      case "share": {
+        const pid = group(),
+          doc = s.notes.find((a) => a.id === m),
+          member = f.member;
+        check(
+          doc &&
+            doc.project === f.project &&
+            doc.version === f.version &&
+            this.store.unchanged(doc) &&
+            f.excerpt.trim() &&
+            this.store.body(doc).includes(f.excerpt),
+          "请只分享当前版本原文",
+        );
+        const target = p.members.find((a) => a.id === member);
+        check(member === "all" || (target && member !== n.me.id));
+        const old = s.shares.find((g) => g.id === f.previous);
+        check(!f.previous || old?.document === m);
+        check(
+          !s.shares.some(
+            (g) =>
+              g !== old &&
+              g.document === m &&
+              this.active(g) &&
+              (member === "all" || g.member === "all" || member === g.member),
+          ),
+          "已有共享",
+        );
+        if (old) old.revoked = true;
+        s.shares.unshift({
+          type: "share",
+          id: id(),
+          pid,
+          document: m,
+          title: doc.title,
+          member,
+          recipient: target?.name || "全项目",
+          level: "指定摘录",
+          project: f.project,
+          version: f.version,
+          owner: p.memberships[n.me.id],
+          membership: p.memberships[member],
+          excerpt: f.excerpt,
+          date: now(),
+        });
+        break;
+      }
+      case "reject":
+      case "reply": {
+        const w = this.waiting.get(m);
+        check(
+          w && w.valid() && (op === "reject" || f.answer.trim()),
+          "请求已过期或授权已变化",
+        );
+        w.finish(op === "reply" ? f.answer : null);
+        break;
+      }
+      default:
+        throw Error("此操作不可用");
+    }
+    this.store.save();
+    for (const w of this.waiting.values()) if (!w.valid()) w.finish(null);
+    return this.state(host);
+  }
+}

@@ -1,0 +1,127 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { temp, bind, invite, wait } from "./helpers.js";
+import { openService } from "../service.js";
+import { complete } from "../acp.js";
+async function setup(t, name, model) {
+  const dir = temp(t);
+  const a = await openService(dir, "codex", true, model);
+  t.after(() => a.net.stop());
+  a.edit = (op, fields) =>
+    a.control("codex", { op, fields, context: a.context });
+  await a.edit("connect");
+  await a.edit("profile", { name, broName: name + "的布洛", visible: "true" });
+  return a;
+}
+test("版本、限定摘录、权限重验、会话隔离与异步答复去重", async (t) => {
+  const prompts = [];
+  const a = await setup(t, "小甲"),
+    b = await setup(t, "小乙", async (_, prompt) => {
+      prompts.push(prompt);
+      return JSON.stringify(
+        prompt.includes("摘录内容")
+          ? { scope: "project", use: [], answer: "已看到摘录" }
+          : { scope: "project", use: [1], answer: "" },
+      );
+    });
+  await bind(a.net, b.net);
+  const p = a.net.create("图书馆");
+  await invite(a.net, b.net, p);
+  const shared = { project: p.name, revision: p.revision };
+  const {
+    knowledge: [doc],
+  } = await b.edit("saveNote", {
+    project: p.name,
+    title: "资料",
+    body: "摘录内容，机密正文",
+  });
+  const page = await b.edit("share", {
+    ...shared,
+    id: doc.id,
+    version: doc.version,
+    member: "all",
+    excerpt: "摘录内容",
+  });
+  assert.ok(page.grants[0].active);
+  assert.ok(!JSON.stringify(page).includes("机密正文"));
+  const role = a.directory().roles[0];
+  const ask = {
+    mode: "direct",
+    requestId: "一",
+    project: p.name,
+    questions: [{ id: role.id, question: "资料？" }],
+  };
+  const result = await a.chat("codex", "会话一", "ask", ask);
+  assert.ok(result.pending);
+  const { session, turn } = result;
+  assert.equal((await a.chat("codex", "会话一", "ask", ask)).turn, turn);
+  await assert.rejects(a.chat("codex", "会话二", "thread", { session, turn }));
+  await wait(() => !a.s.sessions[0].turns[0].pending);
+  assert.equal(
+    (await a.chat("codex", "会话一", "thread", { session, turn })).replies[0]
+      .text,
+    "已看到摘录",
+  );
+  assert.equal(prompts.length, 2);
+  assert.ok(!prompts.join("").includes("机密正文"));
+  fs.writeFileSync(b.store.fileOf(doc.id), "新内容");
+  assert.equal(b.state("codex").grants[0].active, false);
+  await b.edit("index");
+  assert.equal(b.state("codex").grants[0].active, false);
+  await b.edit("policy", {
+    ...shared,
+    work: "manual",
+    purpose: "",
+    other: "deny",
+    files: "deny",
+    personal: "deny",
+  });
+  for (const cancel of [false, true]) {
+    const pending = a.net.ask(b.net.me.id, p.id, "请确认");
+    await wait(() => b.waiting.size);
+    if (cancel) await b.edit("pause", { enabled: "true" });
+    else await b.edit("reply", { id: b.s.logs[0].id, answer: "同意" });
+    assert.equal((await pending).status, cancel ? "denied" : "answered");
+  }
+  assert.equal(prompts.length, 2);
+});
+test("联系人字段仅明确授权后返回且模型看不到本人填写的值", async (t) => {
+  const a = await setup(t, "甲"),
+    b = await setup(t, "乙", async (_, prompt) => {
+      assert.ok(!prompt.includes("排班负责人"));
+      return JSON.stringify({ scope: "personal", fields: ["job"], project: 0 });
+    });
+  await bind(a.net, b.net);
+  const ask = () => a.net.ask(b.net.me.id, null, "职责");
+  assert.equal((await ask()).status, "denied");
+  await b.edit("personal", {
+    kind: "job",
+    audience: "selected",
+    members: a.net.me.id,
+    value: "排班负责人",
+  });
+  assert.match((await ask()).text, /排班负责人/);
+  await b.edit("unbind", { id: a.net.me.id });
+  await wait(() => !a.net.ready(b.net.me.id));
+  await bind(a.net, b.net);
+  assert.equal((await ask()).status, "denied");
+});
+test("只读模型协商，拒绝工具和可写模式", async (t) => {
+  const dir = temp(t);
+  const run = (mode) =>
+    complete(dir, "codex", "提问", undefined, [
+      process.execPath,
+      "-e",
+      `
+ require('node:readline').createInterface({input:process.stdin}).on('line',s=>{
+ const {id}=JSON.parse(s),emit=o=>console.log(JSON.stringify({jsonrpc:'2.0',...o}))
+ if(id===3)emit({method:'session/update',params:{sessionId:'s',update:{sessionUpdate:'${mode === "tool" ? "tool_call" : "agent_message_chunk"}',content:{type:'text',text:'答复'}}}})
+ emit({id,result:{protocolVersion:1,sessionId:'s',modes:{currentModeId:'${mode === "write" ? "write" : "read-only"}'},stopReason:'end_turn'}})
+ })
+ `,
+    ]);
+  assert.equal(await run("read"), "答复");
+  await assert.rejects(run("tool"));
+  await assert.rejects(run("write"));
+});
