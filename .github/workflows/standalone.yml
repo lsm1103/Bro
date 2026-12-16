@@ -20,3 +20,5 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - run: npm install -g @openai/codex@0.177.4
+      - run: node test/install.js

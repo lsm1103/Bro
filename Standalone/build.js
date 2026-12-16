@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import fs from "node:fs";
 import { build } from "esbuild";
 const root = "../Codex/plugins/bro/";
@@ -17,6 +18,9 @@ for (const f of ["assets/glyph.png", "assets/logo.png"])
   files[f] = fs.readFileSync(root + f).toString("base64");
 files.local = fs.readFileSync("local.js", "utf8");
 files.lock = JSON.parse(fs.readFileSync("../Adapters/package-lock.json"));
+const acp = "node_modules/@agentclientprotocol/codex-acp/";
+files.acp = gzipSync(fs.readFileSync(acp + "dist/index.js")).toString("base64");
+files.license = fs.readFileSync(acp + "LICENSE", "utf8");
 files.market = JSON.parse(read("../../.agents/plugins/marketplace.json"));
 const result = await build({
   entryPoints: ["main.js"],

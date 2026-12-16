@@ -1,3 +1,4 @@
+import { install, adapter } from "./installer.js";
 import { daemon, call, stop, ensure, status, dir } from "./daemon.js";
 import { serve, version } from "./protocol.js";
 import { check } from "./identity.js";
@@ -9,6 +10,9 @@ async function main() {
     "需要 Node.js 22 或更高版本",
   );
   check(Object.hasOwn(adapters, host), "请选择 codex、claude 或 antigravity");
+  if (op === "install" || op === "prepare")
+    return install(host, op === "prepare");
+  if (op === "adapter") return adapter(host);
   if (op === "daemon") return daemon(host);
   if (op === "mcp") return serve(host, call);
   if (op === "stop") return stop();

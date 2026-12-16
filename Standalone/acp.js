@@ -20,6 +20,8 @@ export function command(dir, provider) {
       "--sandbox",
       "--disable-telemetry",
     ];
+  if (provider === "codex" && fs.existsSync(path.join(dir, "codex-acp.mjs")))
+    return [process.execPath, path.join(dir, "codex-acp.mjs")];
   const name = adapters[provider];
   for (const base of [
     path.join(dir, "adapters", provider),
@@ -80,6 +82,10 @@ export async function complete(
         },
       }),
     });
+  if (provider === "codex" && fs.existsSync(path.join(dir, "codex-path.json")))
+    env.CODEX_PATH = JSON.parse(
+      fs.readFileSync(path.join(dir, "codex-path.json")),
+    ).cli;
   const child = spawn(cmd[0], cmd.slice(1), {
     env,
     cwd,
