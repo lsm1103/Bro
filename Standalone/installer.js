@@ -5,7 +5,7 @@ import spawn from "cross-spawn";
 import { manifest, files, version } from "./protocol.js";
 import { check, pin } from "./identity.js";
 import { atomic } from "./store.js";
-import { dir, win, ensure, stop } from "./daemon.js";
+import { dir, win, stop } from "./daemon.js";
 import { complete } from "./acp.js";
 
 function run(cmd, args, options = {}) {
@@ -99,6 +99,7 @@ function prepare(host) {
     put(path.join(base, ".claude-plugin/marketplace.json"), {
       name: "bro-local",
       owner: author,
+      metadata: { description: "本机布洛独立插件" },
       plugins: [{ name, description, version, source: "./plugins/bro" }],
     });
   return { base, dest };
@@ -148,13 +149,14 @@ function register(host, cli, { base, dest }) {
     (a) => a.name === "bro-local",
   );
   const previous = codex
-    ? old?.marketplaceSource?.source
+    ? old?.root || old?.marketplaceSource?.source
     : old?.path || old?.installLocation;
   if (old) {
     check(
       previous &&
         path.isAbsolute(previous) &&
         !fs.lstatSync(previous).isSymbolicLink(),
+      "无法核实原有市场目录",
     );
     const market = read(
       path.join(
@@ -172,7 +174,12 @@ function register(host, cli, { base, dest }) {
       "已有其他同名市场或 Mac 配套插件，已保留，未切换工作区",
     );
   }
-  const change = previous !== base;
+  const change =
+    !previous ||
+    path.relative(
+      fs.realpathSync.native(previous),
+      fs.realpathSync.native(base),
+    ) !== "";
   if (change && old) exec("marketplace", "remove", "bro-local");
   let added = false;
   try {

@@ -25,6 +25,6 @@ async function main() {
   console.log("布洛", version);
 }
 main().catch((e) => {
-  console.error(e.message);
+  console.error(process.env.BRO_DEBUG ? e.stack : e.message);
   process.exit(1);
 });

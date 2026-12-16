@@ -9,6 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "布洛 安装-"));
 const env = {
   ...process.env,
+  BRO_DEBUG: "1",
   CODEX_HOME: path.join(temp, "codex"),
   BRO_HOME: path.join(temp, "插件"),
 };
@@ -21,6 +22,12 @@ const run = (...args) =>
   });
 try {
   run("install", "codex", "--no-login");
+  console.log(
+    cross.sync("codex", ["plugin", "marketplace", "list", "--json"], {
+      env,
+      encoding: "utf8",
+    }).stdout,
+  );
   run("install", "codex", "--no-login");
   const child = cross("codex", ["app-server"], {
     env,
