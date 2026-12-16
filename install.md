@@ -25,6 +25,7 @@
 ### 2. 检查环境
 
 - 需要 Apple 芯片、macOS 14 及以上、系统 `/usr/bin/python3` 3.9 及以上。可用 `uname -m`、`sw_vers -productVersion`、`/usr/bin/python3 --version` 核对。缺少系统 Python 时可通过 `xcode-select --install` 请求安装 Apple 命令行工具，等待本人确认。
+- 内测包约 3 MB。使用 Codex 或 Claude Code 并首次安装模型适配器时，建议另留至少 1.5 GB 空间。在一台 Apple 芯片 Mac 上从空缓存安装约用 2 分钟，两个适配器及依赖占约 758 MB，npm 缓存约 302 MB。实际用时和体积因环境而异。已有适配器会优先复用，Antigravity 直接使用本机 `agy`。
 - Codex 使用桌面版自带或 PATH 中的 `codex`，需支持本地插件。Claude Code 需要 `claude plugin`，Antigravity 需要 `agy plugin`。已安装但无法找到时，检查 `~/.local/bin`、`/opt/homebrew/bin` 和 `/usr/local/bin`。缺少对应应用时先告知用户，不代装其他宿主。
 - 已运行布洛时，先等咨询结束、保存编辑，再正常退出布洛。不要强制结束进程、重启用户的 AI 应用、退出团队、移除旧资料或创建新团队来完成升级。
 - 这是临时签名的内测版本，未经 Apple 公证。用户或组织不认可安装来源时请停止，提供[源码构建方式](https://github.com/lsm1103/Bro#编译和验证)。不要关闭系统安全检查、移除隔离标记或使用管理员权限。
