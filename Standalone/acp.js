@@ -86,6 +86,7 @@ export async function complete(
     windowsHide: true,
     stdio: ["pipe", "pipe", "ignore"],
   });
+  const closed = new Promise(resolve => child.once("close", resolve));
   const abort = () => child.kill();
   child.on("error", () => child.stdout.destroy());
   child.stdin.on("error", abort);
@@ -179,6 +180,7 @@ export async function complete(
     signal?.removeEventListener("abort", abort);
     child.stdin.destroy();
     abort();
-    fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 4 });
+    await closed;
+    await fs.promises.rm(cwd, { recursive: true, force: true, maxRetries: 4 });
   }
 }
