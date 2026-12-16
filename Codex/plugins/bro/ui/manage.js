@@ -138,7 +138,7 @@ window.broConsole=(()=>{
       block.append(muted("只需在布洛客户端确认一次。随时可在设置里关闭。"));
       return el("div","workspace console",block);
     }
-    if(d.consoleVersion!==8||!d.profile)return empty("请更新布洛客户端","当前插件需要 0.8 版布洛。请打开应用完成更新。",action("刷新",refresh,"refresh"));
+    if(d.consoleVersion!==8||!d.profile)return empty("请更新布洛客户端","请打开布洛，更新到 0.8.1 或更新版本。",action("刷新",refresh,"refresh"));
     const t=d.profile, waiting=d.invitations.filter(i=>i.incoming).length;
     const counts={team:d.contacts.length,projects:d.projects.length,knowledge:d.knowledge.length,
                   grants:d.grants.filter(g=>g.active).length+d.personalFields.filter(f=>f.audience!=="none").length,audit:d.auditTotal};
@@ -231,7 +231,7 @@ window.broConsole=(()=>{
   }
   function visibilitySwitch(){
     const t=data.profile;
-    return toggle("允许附近的人发现我","开启时只显示你的名字和布洛名字。关闭后仍可联系已绑定的人。",t.visible,
+    return toggle("允许附近的人发现我","开启后附近的人能看到两个名字。关闭后仍可联系已绑定的人和项目成员。",t.visible,
       v=>change("profile",{name:t.name,broName:t.broName,visible:v}));
   }
   function receiveSwitch(){
@@ -301,7 +301,7 @@ window.broConsole=(()=>{
       t.ready?action(t.visible?"附近可见":"附近隐身",profileForm,"settings"):null);
     if(!t.ready)return;
     if(!t.running)n.append(el("div","nudge",lead("当前未连接","项目和个人授权都保留在本机。"),strong("开始连接",()=>change("network",{enabled:true}))));
-    if(t.migrating)n.append(el("div","hint","旧版配对已保留。请让原来的联系人也升级到 0.8，在同一局域网打开布洛以完成连接。"));
+    if(t.migrating)n.append(el("div","hint","旧版配对已保留。请让原来的联系人也升级到 0.8.1 或更新版本，在同一局域网打开布洛以完成连接。"));
     for(const q of data.requests){
       const code=el("span","digits",q.code);
       n.append(el("section","policy",spread(lead(q.person.name+" · "+q.person.broName,
@@ -346,7 +346,7 @@ window.broConsole=(()=>{
   }
   function invitations(n){
     for(const q of data.invitations.filter(x=>x.incoming)){
-      const approve=()=>change("accept",{id:q.id},"已接受邀请，项目成员由创建者同步。");
+      const approve=()=>change("accept",{id:q.id},"已接受邀请，首次加入会在连上创建者后完成。");
       n.append(el("section","policy",spread(lead(q.project,q.person.name+" · "+q.person.broName+" 邀请你加入项目"),badge("待确认","on")),
         text("加入后，成员可直接问你项目问题。默认由 AI 回答，可能产生模型用量。个人资料与本机文件不会自动共享。"),
         row(action("拒绝",()=>change("decline",{id:q.id},"已拒绝邀请")),strong("接受邀请",approve))));
@@ -372,7 +372,7 @@ window.broConsole=(()=>{
     n.append(action("我的项目",()=>choose("projects"),"back","plain"),
       el("div","heading spread",el("div","grow",el("h1","",p.name),text(p.shared?(p.mine?"我创建的项目":"我加入的项目"):"本机项目")),
         canInvite?strong("邀请联系人",()=>inviteForm(p),"plus"):null));
-    if(!p.shared&&p.protected)n.append(el("div","hint","正在等待原来的项目创建者上线并完成升级。"));
+    if(!p.shared&&p.protected)n.append(el("div","hint",data.profile.migrating?"旧版项目首次升级，正在等待与原创建者核对身份。核对完成后，成员之间可以直接问答。":"暂时无法读取原项目设置。原有成员和授权已保留，请检查客户端状态。"));
     n.append(row(action("知识库 · "+p.notes,()=>choose("knowledge","all",p.name),"knowledge"),
       action("共享授权",()=>choose("grants","all",p.name),"grants")));
     if(p.shared)n.append(el("section","policy scope-settings",
@@ -380,9 +380,10 @@ window.broConsole=(()=>{
       toggle("允许我的 AI 自动咨询","仅向本项目成员发出必要的子问题。关闭后需要明确点名。",p.autoConsult,
         v=>change("auto",{...scopeOf(p),enabled:v}))));
     n.append(el("h2","list-heading","项目成员 · "+p.members.length));
+    if(p.shared)n.append(text(data.update?.current==="0.8.0"?"双方均需升级到 0.8.1 或更新版本，才能在创建者离线时直接互问。":"双方在线就能直接问项目问题，无需互加联系人。创建者离线时，其他成员仍可互问。"));
     const list=el("div","list");
     for(const m of p.members){
-      const remove=()=>confirmation("移出 "+m.name+"？","对方将失去本项目的访问权，其他项目与私人联系保留。","移出项目",
+      const remove=()=>confirmation("移出 "+m.name+"？","本机立即生效，其他成员收到变更后生效。离线期间可能仍使用旧名单。其他项目与私人联系保留。","移出项目",
         ()=>change("removeMember",{...scopeOf(p),id:m.id},"已移出项目"),true);
       const tags=row(el("h3","",m.name||"我"),m.mine?badge("我"):null,p.ownerID===m.id?badge("创建者"):null,
         !m.mine?badge(m.online?"在线":"离线",m.online?"on":""):null);
@@ -397,9 +398,9 @@ window.broConsole=(()=>{
     n.append(list);
     if(p.shared){
       const label=p.mine?"停止项目协作":"退出项目";
-      const note=p.mine?"项目成员将停止协作。将撤销本项目的共享，保留本机项目、知识、历史会话和联系人。":"将停止参与本项目，撤销该项目的共享。保留本机资料、历史会话和联系人。";
+      const note=p.mine?"其他成员收到通知后停止协作。只想临时离线时，关闭本机连接即可。本机项目、知识、历史会话和联系人保留。":"你将退出本项目，撤销相关共享。其他成员可以继续协作。本机资料、历史会话和联系人保留。";
       n.append(el("div","foot",danger(label,()=>confirmation(label+"？",note,label,
-        ()=>change(p.mine?"stopProject":"leaveProject",scopeOf(p),"已停止本项目的协作",()=>choose("projects")),true))));
+        ()=>change(p.mine?"stopProject":"leaveProject",scopeOf(p),p.mine?"已停止本项目的协作":"已退出项目，其他成员可以继续协作",()=>choose("projects")),true))));
     }
   }
   function notePage(n){
@@ -568,7 +569,7 @@ window.broConsole=(()=>{
     if(t.ready)n.append(el("section","policy",
       spread(lead(t.name,t.broName+" · "+t.provider),action("修改名片",profileForm,"edit")),
       toggle("局域网连接","断开会停止咨询。已有联系人和项目继续保留在本机。",t.running,
-        v=>v?change("network",{enabled:true}):confirmation("断开局域网连接？","你创建的项目也会暂时离线。","断开",()=>change("network",{enabled:false}),true)),
+        v=>v?change("network",{enabled:true}):confirmation("断开局域网连接？","本机参与的咨询会中断。其他在线成员仍可互问。","断开",()=>change("network",{enabled:false}),true)),
       visibilitySwitch(),receiveSwitch()));
     if(u){
       const auto=toggle("自动检查并安装","布洛运行时每 6 小时检查一次。签名和安装包校验通过后，空闲时一并更新客户端及已安装的 Codex 插件。",u.automatic,

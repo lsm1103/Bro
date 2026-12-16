@@ -46,7 +46,7 @@ extension PeerNetworkTests {
         XCTAssertFalse(proof.verifies(nonce,target:card))
     }
 
-    func testOfflineCancellationAndDirectConversationAfterProjectOwnerStops() async throws {
+    func testProjectAndPersonalConversationsContinueWhenCreatorSleepsMidAnswer() async throws {
         let owner = try await make("甲"), b = try await make("乙"), c = try await make("丙")
         try await bind(owner,b)
         try await bind(owner,c)
@@ -62,18 +62,24 @@ extension PeerNetworkTests {
         b.onCancel = { cancelled = $0 }
         let job = Task { @MainActor in try await self.ask(c,b,project) }
         try await until("未送达") { !received.isEmpty }
+        XCTAssertFalse(owner.hasPendingWork)
         owner.stop()
-        try await until("转发节点离线时未取消等待") { cancelled == received && !c.hasPendingWork }
-        do { let _ = try await job.value; XCTFail("离线项目不应返回答复") } catch { }
-        XCTAssertFalse(c.isOnline(b.me.id,projectID:project.id))
+        try await until("创建者尚未离线") { !c.isOnline(owner.me.id) && !b.isOnline(owner.me.id) }
+        XCTAssertEqual(cancelled,"")
+        b.respond(received,.init(status:.answered,text:"继续答复"))
+        let answer = try await job.value
+        XCTAssertEqual(answer,"继续答复")
+        XCTAssertTrue(c.isOnline(b.me.id,projectID:project.id))
         XCTAssertTrue(c.isOnline(b.me.id))
         b.onInquiry = { [weak b] q,_ in
-            b?.respond(q.id,.init(status:.answered,text:q.teamID.isEmpty ? "直接联系" : "另一个项目"))
+            b?.respond(q.id,.init(status:.answered,text:q.teamID.isEmpty ? "直接联系" : q.project))
         }
         let personal = try await ask(c,b)
         let second = try await ask(c,b,projectB)
         XCTAssertEqual(personal,"直接联系")
-        XCTAssertEqual(second,"另一个项目")
+        XCTAssertEqual(second,projectB.name)
+        let first = try await ask(c,b,project)
+        XCTAssertEqual(first,project.name)
     }
 
     func testConsultationCancellationPropagatesAndStopsWaiting() async throws {

@@ -230,7 +230,14 @@ extension PeerNetwork {
             // 同编号多指纹不得自动选中，避免把未知设备当成已保存的人。
             guard Set(group.map(\.pin)).count == 1, let item = group.first else { continue }
             updated[id] = item
-            if endpoints[id] == nil { nextAttempt[id] = nil; retry[id] = nil }
+            if endpoints[id]?.service != item.service || endpoints[id]?.savedCard != item.savedCard || endpoints[id] == nil {
+                for attempt in Array(sessions.values) where attempt.personID == id && !attempt.incoming &&
+                    !attempt.pairing && !attempt.active && attempt.signature == nil {
+                    attempt.channel.close()
+                }
+                nextAttempt[id] = nil
+                retry[id] = nil
+            }
         }
         endpoints = updated
         updateNearby()
@@ -249,24 +256,41 @@ extension PeerNetwork {
     func reconnect() {
         guard running, let ledger else { return }
         let now = Date()
-        for (id, link) in ledger.links where ledger.uses(id) {
+        let known = Set(ledger.links.keys.filter(ledger.uses))
+        let old = endpoints.compactMap { id, item in
+            ledger.links[id] == nil && ledger.acceptsLegacyPeer(id, pin: item.pin) ? id : nil
+        }
+        for id in known.union(old) {
             guard direct[id] == nil, sessions.count < 48,
                   !sessions.values.contains(where: { $0.personID == id }),
                   nextAttempt[id] ?? .distantPast <= now else { continue }
-            // 已经保存过的公钥不可由网络通告替换。通告失败后按上次直连地址重试。
+            // 地址只是线索，始终用已保存的公钥验证对端。通告、上次直连和名单地址可互相补充。
             let n = retry[id, default: 0]
-            let nearby = endpoints[id].flatMap { $0.pin == link.card.pin ? $0 : nil }
-            let destination = n % 2 == 0 ? nearby ?? PeerEndpoint(link.card) : PeerEndpoint(link.card)
-            if loopbackOnly && link.card.address != "127.0.0.1" { continue }
+            var choices = [PeerEndpoint]()
+            if let nearby = endpoints[id], ledger.links[id].map({ $0.card.pin == nearby.pin }) ?? true {
+                choices.append(nearby)
+            }
+            if let saved = ledger.links[id]?.card {
+                choices.append(PeerEndpoint(saved))
+                for p in ledger.projects where ledger.canTalk(to: id, in: p) {
+                    guard let hint = ledger.rosters?[p.id]?.body.cards[id], hint.pin == saved.pin,
+                          !choices.contains(where: { $0.savedCard?.address == hint.address && $0.savedCard?.port == hint.port })
+                    else { continue }
+                    choices.append(PeerEndpoint(hint))
+                }
+            }
+            if loopbackOnly { choices.removeAll { $0.savedCard?.address != "127.0.0.1" } }
+            guard !choices.isEmpty else { continue }
+            let destination = choices[n % choices.count]
             do { try connect(target: destination, pairing: false) }
             catch { backoff(id) }
         }
     }
 
     func backoff(_ id: String) {
-        let count = min(5, retry[id, default: 0] + 1)
+        let count = retry[id, default: 0] + 1
         retry[id] = count
-        nextAttempt[id] = Date().addingTimeInterval(TimeInterval(1 << (count - 1)))
+        nextAttempt[id] = Date().addingTimeInterval(TimeInterval(1 << min(4, count - 1)))
     }
 
     private func tick() {

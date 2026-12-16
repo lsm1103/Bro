@@ -51,14 +51,28 @@ def check(root):
                         member="all", excerpt="可借十七天。")
         grant = next(x for x in shared["grants"] if x["document"] == doc["id"])
         assert grant["active"]
-        target = next(x for x in reader("bro_status")["roles"] if x["name"] == "小林")
-        assert not target["bound"] and project in target["canAskIn"]
+        # 直接断开创建者的局域网连接。两台成员机器没有私人绑定，仍可使用项目内的共享。
+        manage(creator, left, "network", enabled="false")
+        def offline(status):
+            return not next(x for x in status["roles"] if x["name"] == "小齐")["online"]
+        directory = wait_for(lambda: reader("bro_status"), offline)
+        wait_for(lambda: editor("bro_status"), offline)
+        target = next(x for x in directory["roles"] if x["name"] == "小林")
+        assert not target["bound"] and not target["direct"] and project in target["canAskIn"]
+        disconnected = reader("bro_workspace")
+        member_rows = next(x for x in disconnected["projects"] if x["name"] == project)["members"]
+        assert {m["name"] for m in member_rows if m["online"]} == {"小林", "小苏"}
         assert "负责版本校对" not in str(editor("bro_status"))
         ask = dict(workspace="personal", mode="direct", requestId="项目-一", project=project,
                    questions=[dict(id=target["id"], question="书可以借多久？")])
         answer = reader("bro_ask", ask)
         assert answer["replies"][0]["text"] == "可借十七天。"
         assert "私人项目清单" not in str(answer)
+        assert not creator("bro_workspace")["audit"]
+        manage(creator, left, "network", enabled="true")
+        wait_for(lambda: editor("bro_status"), lambda status: not offline(status))
+        wait_for(lambda: creator("bro_status"), lambda status: any(
+            x["name"] == "小林" and x["direct"] for x in status["roles"]))
         person = creator("bro_ask", dict(workspace="personal", mode="direct", requestId="个人-二",
                                         questions=[dict(id=target["id"], question="你负责哪部分工作？")]))
         assert "负责版本校对" in person["replies"][0]["text"]
@@ -86,7 +100,7 @@ def check(root):
         sample = os.environ.get("BRO_PLUGIN_TEST_FIXTURE")
         if sample:
             with Path(sample).open("x", encoding="utf-8") as stream:
-                json.dump(dict(workspace=editor("bro_workspace"), answer=answer,
+                json.dump(dict(workspace=editor("bro_workspace"), offline=disconnected, answer=answer,
                                thread=reader("bro_session", dict(workspace="personal", session=answer["session"])), invitations=req), stream, ensure_ascii=False)
         remaining = manage(editor, right, "revokeShare", id=grant["id"])
         assert not next(x for x in remaining["grants"] if x["id"] == grant["id"])["active"]

@@ -21,7 +21,7 @@ final class PeerNetwork: ObservableObject {
     var onCancel: ((String) -> Void)?
     var onChange: (() -> Void)?
     var hasPendingWork: Bool {
-        !requests.isEmpty || !outgoing.isEmpty || !incoming.isEmpty || !forwarded.isEmpty ||
+        !requests.isEmpty || !outgoing.isEmpty || !incoming.isEmpty ||
             sessions.values.contains { $0.pairing }
     }
 
@@ -41,7 +41,6 @@ final class PeerNetwork: ObservableObject {
     var retry = [String: Int]()
     var outgoing = [String: PeerPending]()
     var incoming = [String: PeerRoute]()
-    var forwarded = [String: PeerRoute]()
 
     var card: PeerCard? {
         guard running, port > 0, let identity else { return nil }
@@ -51,22 +50,16 @@ final class PeerNetwork: ObservableObject {
     func bindingID(_ memberID: String) -> String? { ledger?.links[memberID]?.bindingID }
 
     func isOnline(_ id: String, projectID: String? = nil) -> Bool {
-        guard running else { return false }
+        guard running, let state = ledger else { return false }
         if let projectID {
-            guard let p = projects.first(where: { $0.id == projectID }), p.includes(me.id), p.includes(id),
-                  ledger?.trusted(p.ownerID, in: p.id) == true, ledger?.trusted(id, in: p.id) == true else { return false }
+            guard let project = projects.first(where: { $0.id == projectID }), project.includes(me.id) else { return false }
             if id == me.id { return true }
-            if p.ownerID == me.id || p.ownerID == id { return direct[id]?.synchronized == true }
-            return relayKey(id, via: p.ownerID) != nil
+            guard let link = direct[id], link.synchronized, state.canTalk(to: id, in: project) else { return false }
+            // 旧版只支持与创建者本人直连。新版还要核对双方已确认同一轮成员资格。
+            guard let scopes = link.scopes else { return project.ownerID == me.id || project.ownerID == id }
+            return scopes[projectID] == PeerScope(project, sender: id, recipient: me.id)
         }
         return id == me.id || (bindingID(id) != nil && direct[id]?.synchronized == true)
-    }
-
-    func relayKey(_ id: String, via owner: String) -> PeerEnvelopeKey? {
-        guard let link = direct[owner], link.synchronized, let key = link.relayKeys[id],
-              let ledger, ledger.relayPins?[owner + "." + id] == key.pin,
-              ledger.links[id].map({ $0.card.pin == key.pin }) ?? true else { return nil }
-        return key
     }
 
     func configure(store: LocalStore, id: String? = nil, name: String, broName: String,
@@ -83,6 +76,8 @@ final class PeerNetwork: ObservableObject {
                 throw Issue.message("本机布洛身份与已保存的密钥不符，已保留原有联系人和项目。")
             }
             value = previous
+            try value.sealChanges(since: previous, identity: key)
+            if value != previous { try store.put(value, in: .settings, id: Store.storageKey) }
         } else {
             let person = PeerPerson(id: id ?? UUID().uuidString, name: name.trimmed, broName: broName.trimmed)
             guard person.valid else { throw Issue.message("请填写姓名和布洛名，分别不超过 24 个字。") }
@@ -110,9 +105,11 @@ final class PeerNetwork: ObservableObject {
     /// 先落盘后生效。失败时保留旧授权视图，不向其他人宣布尚未保存的更改。
     @discardableResult
     func commit(announce: Bool = true, _ body: (inout PeerLedger) throws -> Void) throws -> Bool {
-        guard var state = ledger, let store else { throw Issue.message("请先设置我的布洛。") }
+        guard let previous = ledger, let store, let identity else { throw Issue.message("请先设置我的布洛。") }
+        var state = previous
         try body(&state)
-        guard state != ledger else { return false }
+        guard state != previous else { return false }
+        try state.sealChanges(since: previous, identity: identity)
         do { try store.put(state, in: .settings, id: Store.storageKey) }
         catch {
             issue = "无法保存联系人或项目，请检查本机存储空间。"
@@ -266,10 +263,11 @@ final class PeerNetwork: ObservableObject {
 
     func leaveProject(_ projectID: String) throws {
         try commit { state in
-            guard let project = state.projects.first(where: { $0.id == projectID }),
+            guard let identity, let project = state.projects.first(where: { $0.id == projectID }),
                   project.ownerID != me.id, let token = project.memberships[me.id] else {
                 throw Issue.message("创建者可在项目设置里停止协作。")
             }
+            try state.signNotice(.leave, member: me.id, in: project, identity: identity)
             state.departures.append(.init(ownerID: project.ownerID, projectID: projectID, membership: token))
             state.retire(projectID)
         }
