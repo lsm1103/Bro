@@ -35,7 +35,7 @@ struct MyBroView: View {
             switch item {
             case .disconnect:
                 Alert(title: Text("关闭本机连接？"),
-                      message: Text("正在进行的咨询会中断。由本机托管的项目暂时离线，已有联系人、项目和授权都会保留。"),
+                      message: Text("本机参与的咨询会中断。其他在线成员仍可互问，已有联系人、项目和授权都会保留。"),
                       primaryButton: .destructive(Text("关闭连接")) { set("network", false) },
                       secondaryButton: .cancel(Text("取消")))
             case .pause:

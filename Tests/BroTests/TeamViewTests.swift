@@ -195,30 +195,58 @@ final class TeamViewTests: XCTestCase {
         XCTAssertFalse(network.running)
     }
 
-    @MainActor
-    private func render<V: View>(_ view: V, _ model: WorkspaceModel, _ title: String,
-                                 width: CGFloat = 623, height: CGFloat = 500, dark: Bool = false) async throws {
-        let host = NSHostingView(rootView: view.background(DeskPalette.paper).environmentObject(model).environment(\.locale, Locale(identifier: "zh_Hans_CN")))
-        let rect = NSRect(x: 0, y: 0, width: width, height: height)
-        let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        host.frame = rect
-        window.contentView = host
-        try await Task.sleep(for: .milliseconds(85))
-        host.layoutSubtreeIfNeeded()
-        XCTAssertEqual(host.bounds.width, width, accuracy: 1, title)
-        XCTAssertEqual(host.bounds.height, height, accuracy: 1, title)
-        if let path = ProcessInfo.processInfo.environment["BRO_TEAM_PREVIEW_DIRECTORY"] {
-            let folder = URL(fileURLWithPath: path)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            host.displayIfNeeded()
-            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: bitmap)
-            let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-            XCTAssertGreaterThan(data.count, 5_000)
-            try data.write(to: folder.appendingPathComponent(title + ".png"))
-        }
+}
+
+extension TeamIntegrationTests {
+    func testBro81OnlyCreatorAppearsOfflineInNativeProjectAndPlugin() async throws {
+        _ = NSApplication.shared
+        let owner = try await version8("小齐"), b = try await version8("小林"), c = try await version8("小苏")
+        let name = "图书借阅"
+        try await connect8(owner,b)
+        try await connect8(owner,c)
+        try await invite8(owner,b,name:name)
+        try await invite8(owner,c,name:name)
+        try await wait("两位普通成员未能直连") { c.bro.online(b.bro.myID,project:name) && b.bro.online(c.bro.myID,project:name) }
+        let setting = c.bro.settings.links
+        try owner.bro.manage("network",["enabled":"false"])
+        try await wait("创建者未离线") { !c.bro.online(owner.bro.myID) && !b.bro.online(owner.bro.myID) }
+        c.openMembers(for:name)
+        XCTAssertEqual(c.memberProject,name)
+        XCTAssertEqual(c.bro.settings.links,setting)
+        XCTAssertFalse(c.bro.online(b.bro.myID))
+        XCTAssertTrue(c.bro.online(b.bro.myID,project:name))
+        let rows = try XCTUnwrap(CodexService(model:c).broManagement()["projects"] as? [Output])
+        let members = try XCTUnwrap(rows.first { $0["name"] as? String == name }?["members"] as? [Output])
+        let online = members.filter { $0["online"] as? Bool == true }.compactMap { $0["name"] as? String }
+        XCTAssertEqual(Set(online),["小林","小苏"])
+        try await render(WorkspaceView(), c, "创建者离线", width: 1130, height: 760)
+        try await render(WorkspaceView(), c, "创建者离线小窗口", width: 860, height: 600, dark: true)
+    }
+}
+
+@MainActor
+private func render<V: View>(_ view: V, _ model: WorkspaceModel, _ title: String,
+                             width: CGFloat = 623, height: CGFloat = 500, dark: Bool = false) async throws {
+    let host = NSHostingView(rootView: view.background(DeskPalette.paper).environmentObject(model).environment(\.locale, Locale(identifier: "zh_Hans_CN")))
+    let rect = NSRect(x: 0, y: 0, width: width, height: height)
+    let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    host.frame = rect
+    window.contentView = host
+    try await Task.sleep(for: .milliseconds(85))
+    host.layoutSubtreeIfNeeded()
+    XCTAssertEqual(host.bounds.width, width, accuracy: 1, title)
+    XCTAssertEqual(host.bounds.height, height, accuracy: 1, title)
+    if let path = ProcessInfo.processInfo.environment["BRO_TEAM_PREVIEW_DIRECTORY"] {
+        let folder = URL(fileURLWithPath: path)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        host.displayIfNeeded()
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        XCTAssertGreaterThan(data.count, 5_000)
+        try data.write(to: folder.appendingPathComponent(title + ".png"))
     }
 }

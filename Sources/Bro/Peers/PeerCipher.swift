@@ -23,7 +23,7 @@ struct PeerEnvelopeKey: Codable, Hashable {
     }
 }
 
-/// 项目创建者只需核对成员关系、请求编号和有效期。问题和答复仅由两端的临时密钥加解密。
+/// 仅在直连双方交换临时密钥。每个项目问答都绑定请求、方向和双方本轮的成员资格。
 struct PeerCipher {
     private let secret = Curve25519.KeyAgreement.PrivateKey()
     let publicKey: PeerEnvelopeKey
@@ -35,13 +35,13 @@ struct PeerCipher {
     }
 
     private func parameters(for route: PeerRoute, key: PeerEnvelopeKey, reply: Bool) throws -> (SymmetricKey, Data) {
-        guard let project = route.projectID else { throw BroError.message("转发问题需要共同项目。") }
-        let fields = ["bro-relay-8", reply ? "reply" : "ask", project, route.id, route.from, route.to,
+        guard let project = route.projectID else { throw BroError.message("项目问答需要共同项目。") }
+        let fields = ["bro-direct-8", reply ? "reply" : "ask", project, route.id, route.from, route.to,
                       route.fromMembership, route.toMembership, route.automatic ? "1" : "0"]
         let context = Data(fields.joined(separator: "\n").utf8)
         let remote = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: key.agreement)
         let shared = try secret.sharedSecretFromKeyAgreement(with: remote)
-        let symmetric = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data("bro-relay-8".utf8),
+        let symmetric = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data("bro-direct-8".utf8),
                                                        sharedInfo: context, outputByteCount: 32)
         return (symmetric, context)
     }

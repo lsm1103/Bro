@@ -141,10 +141,10 @@ private struct BroProjectDetail: View {
         }
         var subtitle: String {
             if let person {
-                return "\(person.name) 将无法继续询问「\(project.name)」的项目问题。其他项目和联系人关系保留。"
+                return "本机会立即停止与\(person.name)在「\(project.name)」中的问答。其他成员收到变更后生效，离线期间可能仍使用旧名单。其他项目和联系人关系保留。"
             }
-            return (project.mine ? "所有成员将停止在「\(project.name)」协作，待处理邀请也会撤回。" :
-                    "你将失去「\(project.name)」的项目权限。") + "本机项目、会话和知识保留。"
+            return (project.mine ? "「\(project.name)」的待处理邀请会撤回，其他成员收到通知后停止协作。只想临时离线时，关闭本机连接即可。" :
+                    "你将退出「\(project.name)」，其他成员可以继续协作。") + "本机项目、会话和知识保留。"
         }
     }
 
@@ -209,7 +209,7 @@ private struct BroProjectDetail: View {
             BroSectionTitle("项目成员 · \(project.members.count)") {
                 Button("共享授权") { model.page = .grants }
             }
-            Text("成员之间可以直接问项目问题。只有绑定联系人后，对方才可以按你的个人授权提问。").teamCaption()
+            Text("双方在线就能直接问项目问题，无需互加联系人。创建者离线时，其他成员仍可互问。").teamCaption()
             ForEach(project.members) { person in
                 let me = person.id == bro.myID
                 let online = me ? bro.network.running : bro.online(person.id, project: name)
@@ -217,7 +217,7 @@ private struct BroProjectDetail: View {
                     if !me {
                         Button("问项目") { model.startChat(with: person.id, project: name) }
                             .accessibilityLabel("问\(person.name)项目问题")
-                            .disabled(!online).help(online ? "在这个项目中对话" : "对方和项目创建者上线后可提问")
+                            .disabled(!online).help(online ? "直接向对方提问" : "暂时连不上对方的布洛，请检查对方是否在线和局域网连接")
                         if project.mine {
                             Menu {
                                 Button("移出项目…", role: .destructive) { removal = Removal(project: project, person: person) }

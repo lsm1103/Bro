@@ -17,7 +17,10 @@ final class PeerConnection {
     var peerConfirmed = false
     var active = false
     var publicKey: PeerEnvelopeKey?
-    var relayKeys = [String: PeerEnvelopeKey]()
+    var scopes: [String: PeerScope]?
+    var eventReceipt = Set<String>()
+    var receivedGenerations = [String: UInt64]()
+    var rosterReceipt = [String: UInt64]()
     var synchronized = false
     var receipt = ""
     var expiry = Date().addingTimeInterval(16)
@@ -84,12 +87,12 @@ extension PeerNetwork {
     }
 
     /// 即使一端重复使用上一次的确认值，另一端的新随机数也会改变授权轮次。
-    static func membership(for invite: PeerInvitation, consent: String, owner: String, member: String) -> String {
+    nonisolated static func membership(for invite: PeerInvitation, consent: String, owner: String, member: String) -> String {
         let fields = ["bro-join-8", invite.projectID, owner, member, invite.id, consent]
         return token(for: Data(fields.joined(separator: "\n").utf8))
     }
 
-    private static func token(for value: Data) -> String {
+    nonisolated private static func token(for value: Data) -> String {
         let hex = SHA256.hash(data: value).prefix(16).map { String(format: "%02x", $0) }
         return [hex[0..<4], hex[4..<6], hex[6..<8], hex[8..<10], hex[10..<16]]
             .map { $0.joined() }.joined(separator: "-").uppercased()
@@ -97,7 +100,10 @@ extension PeerNetwork {
 
     func connect(target: PeerEndpoint, pairing: Bool) throws {
         let channel = try target.open()
-        install(PeerConnection(channel, target: target, pairing: pairing))
+        let link = PeerConnection(channel, target: target, pairing: pairing)
+        // 旧地址可能正在等待系统重试。短时间未握手便轮换地址，核对绑定仍按原时限。
+        if !pairing { link.expiry = Date().addingTimeInterval(3) }
+        install(link)
         channel.start()
     }
 
@@ -106,7 +112,7 @@ extension PeerNetwork {
         sessions[channel.id] = link
         channel.onFrame = { [weak self, weak link] packet in
             guard let self, let link, self.sessions[link.channel.id] === link else { return }
-            guard (link.active || packet.count <= 4096), let frame = try? JSONDecoder().decode(PeerFrame.self, from: packet) else {
+            guard (link.active || packet.count <= 32_768), let frame = try? JSONDecoder().decode(PeerFrame.self, from: packet) else {
                 link.channel.close()
                 return
             }
@@ -135,7 +141,6 @@ extension PeerNetwork {
             direct[id] = nil
             cancelQueries(via: id)
             backoff(id)
-            publishDirectories()
         } else if let id = link.personID, !link.incoming && !link.pairing && direct[id] == nil {
             backoff(id)
         }
@@ -154,10 +159,12 @@ extension PeerNetwork {
                 let transcript = PeerProof.transcript(nonce, target: target.person.id, pin: target.pin,
                                                       sender: me, port: mine.port, pairing: link.pairing)
                 let proof = try identity.proof(for: transcript)
+                link.expiry = Date().addingTimeInterval(16)
                 link.signature = proof
                 link.commitment = commitment
+                let intro = link.pairing ? nil : ledger?.introduction(to: target.person.id, pin: target.pin)
                 link.send(.proof(.init(person: me, port: mine.port, key: identity.publicKey,
-                                       signature: proof, pairing: link.pairing)))
+                                       signature: proof, pairing: link.pairing, introduction: intro)))
             case .proof(let proof):
                 guard link.incoming, link.remote == nil, let nonce = link.challenge, let salt = link.commitment,
                       proof.verifies(nonce, target: mine), proof.person.id != me.id, proof.pin != mine.pin,
@@ -170,7 +177,16 @@ extension PeerNetwork {
                           ledger?.reserved(peer.person.id) == false,
                           ledger?.links[peer.person.id].map({ $0.card.pin == peer.pin }) ?? true else { throw invalid }
                 } else {
-                    guard ledger?.links[peer.person.id]?.card.pin == peer.pin, ledger?.uses(peer.person.id) == true else { throw invalid }
+                    if ledger?.uses(peer.person.id) != true, let intro = proof.introduction {
+                        try commit(announce: false) { state in
+                            guard state.projects.contains(where: { $0.id == intro.body.project.id }),
+                                  state.merge(intro, from: peer.person.id, sourcePin: peer.pin),
+                                  state.links[peer.person.id]?.card.pin == peer.pin, state.uses(peer.person.id)
+                            else { throw invalid }
+                        }
+                    }
+                    guard (ledger?.links[peer.person.id]?.card.pin == peer.pin && ledger?.uses(peer.person.id) == true)
+                            || ledger?.acceptsLegacyPeer(peer.person.id, pin: peer.pin) == true else { throw invalid }
                 }
                 link.pairing = proof.pairing
                 link.remote = peer
@@ -210,8 +226,17 @@ extension PeerNetwork {
         case .directory(let update):
             try apply(update, from: source, on: link)
         case .delivered(let receipt):
-            if link.receipt == receipt, ledger?.needsDelivery.contains(source) == true {
-                try commit(announce: false) { $0.needsDelivery.remove(source) }
+            if link.receipt == receipt {
+                link.receivedGenerations.merge(link.rosterReceipt, uniquingKeysWith: max)
+                if ledger?.needsDelivery.contains(source) == true || !link.eventReceipt.isEmpty {
+                    try commit(announce: false) { state in
+                        state.needsDelivery.remove(source)
+                        for key in link.eventReceipt { state.revocations?[key]?.pending.remove(source) }
+                    }
+                }
+                if link.eventReceipt.count >= PeerMesh.batch || link.rosterReceipt.count == PeerMesh.rosterBatch {
+                    sendDirectory(to: link)
+                }
             }
             if ledger?.uses(source) != true { link.channel.closeAfterSending() }
         case .ask(let question):
@@ -267,9 +292,12 @@ extension PeerNetwork {
                 state.updatePerson(peer.person)
             }
         } else {
-            guard ledger?.links[id]?.card.pin == peer.pin else { throw Issue.message("设备身份已变化。") }
             try commit(announce: false) { state in
-                state.links[id]?.card = peer
+                if state.links[id]?.card.pin == peer.pin && state.uses(id) {
+                    state.links[id]?.card = peer
+                } else if state.acceptsLegacyPeer(id, pin: peer.pin) {
+                    state.links[id] = PeerLink(card: peer, bindingID: nil)
+                } else { throw Issue.message("设备身份已变化。") }
                 state.updatePerson(peer.person)
             }
         }

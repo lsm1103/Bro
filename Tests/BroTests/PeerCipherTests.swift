@@ -13,7 +13,7 @@ extension PeerNetworkTests {
         try owner.invite(b.me.id,to:project.id)
         try await until("待确认邀请没有送达") { b.invitations.count == 1 }
         XCTAssertNil(b.ledger?.relayPins?[scope])
-        XCTAssertNil(b.relayKey(c.me.id,via:owner.me.id))
+        XCTAssertNil(b.ledger?.links[c.me.id])
         try b.decideInvitation(try XCTUnwrap(b.invitations.first?.id),accept:true)
         try await until("通过邀请后未收到项目成员公钥") { b.isOnline(c.me.id,projectID:project.id) }
         let saved = try XCTUnwrap(b.ledger?.relayPins?[scope])
@@ -22,24 +22,34 @@ extension PeerNetworkTests {
         XCTAssertTrue(wrong.valid(for:c.me.id))
         XCTAssertNotEqual(wrong.pin,saved)
         let link = try XCTUnwrap(owner.direct[b.me.id])
-        let snapshot = try XCTUnwrap(owner.projects.first)
+        let original = try XCTUnwrap(owner.ledger?.rosters?[project.id])
+        var cards = original.body.cards
+        cards[c.me.id]?.pin = wrong.pin
+        let attack = PeerRoster(project: original.body.project, generation: original.body.generation + 1, cards: cards)
+        let forged = try PeerSigned(attack, by: XCTUnwrap(alternate.identity))
+        var changed = try XCTUnwrap(owner.ledger?.mesh(for: b.me.id, known: [:]))
+        changed.rosters = [forged]
         let altered = PeerDirectory(receipt:UUID().uuidString,person:owner.me,bindingID:owner.bindingID(b.me.id),
-                                    projects:[snapshot],online:snapshot.memberIDs,offers:[],decisions:[:],departures:[],
-                                    keys:[owner.me.id:try XCTUnwrap(owner.cipher?.publicKey), c.me.id:wrong])
+                                    projects:[original.body.project],online:[],offers:[],decisions:[:],departures:[],
+                                    keys:[owner.me.id:try XCTUnwrap(owner.cipher?.publicKey)],mesh:changed)
         XCTAssertTrue(link.send(.directory(altered)))
-        try await until("未拦截更换设备证书的请求") { !b.issue.isEmpty }
-        XCTAssertEqual(b.ledger?.relayPins?[scope],saved)
+        try await until("未拦截未签名的设备替换") { !b.issue.isEmpty }
+        XCTAssertEqual(b.ledger?.rosters?[project.id],original)
+        XCTAssertTrue(b.isOnline(c.me.id,projectID:project.id))
+        // 即使来自创建者，也不能把已经核验过的公钥换掉。
+        let conflicting = try PeerSigned(attack, by: XCTUnwrap(owner.identity))
+        var sample = try XCTUnwrap(b.ledger)
+        XCTAssertFalse(sample.merge(conflicting, from:owner.me.id, sourcePin:try XCTUnwrap(owner.card?.pin)))
+        XCTAssertEqual(sample.relayPins?[scope],saved)
+        XCTAssertEqual(sample.links[c.me.id]?.card.pin,saved)
+        XCTAssertFalse(sample.canTalk(to:c.me.id,in:attack.project))
         XCTAssertTrue(b.isOnline(owner.me.id,projectID:project.id))
-        XCTAssertFalse(b.isOnline(c.me.id,projectID:project.id))
-        await blocked(b,c,project)
-        owner.sendDirectory(to:link)
-        try await until("合法公钥恢复后成员离线") { b.isOnline(c.me.id,projectID:project.id) }
         try b.leaveProject(project.id)
-        try await until("退出项目后仍有转发公钥") { b.relayKey(c.me.id,via:owner.me.id) == nil }
+        try await until("退出项目后仍有项目连接") { b.direct[c.me.id] == nil }
         await blocked(b,c,project)
     }
 
-    func testProjectRelayRejectsPlaintextAndSyntheticReplies() async throws {
+    func testNoThirdPartyCanForwardImpersonateOrCancelDirectQuestions() async throws {
         let owner = try await make("甲"), b = try await make("乙"), c = try await make("丙")
         try await bind(owner,b)
         try await bind(owner,c)
@@ -62,13 +72,18 @@ extension PeerNetworkTests {
         XCTAssertEqual(received,[identifier])
         let relay = try XCTUnwrap(owner.direct[b.me.id])
         XCTAssertTrue(relay.send(.reply(identifier,.init(status:.answered,text:"伪造的代答"))))
-        do { let _ = try await request.value; XCTFail("不应接受转发方明文代答") } catch { }
-        c.respond(identifier,.init(status:.answered,text:"真实但已失效的答复"))
-        try await until("转发方未清理请求") { !owner.hasPendingWork }
+        XCTAssertTrue(link.send(.cancel(identifier)))
+        XCTAssertFalse(owner.hasPendingWork)
+        owner.stop()
+        try await until("创建者没有离线") { !b.isOnline(owner.me.id) && !c.isOnline(owner.me.id) }
+        XCTAssertTrue(c.hasPendingWork && b.hasPendingWork)
+        c.respond(identifier,.init(status:.answered,text:"本人答复"))
+        let result = try await request.value
+        XCTAssertEqual(result,"本人答复")
         XCTAssertTrue(b.incoming.isEmpty && b.outgoing.isEmpty)
     }
 
-    func testRelayCipherBindsProjectParticipantsMembershipAndDirection() async throws {
+    func testDirectCipherBindsProjectParticipantsMembershipAndDirection() async throws {
         let a = try await make("甲"), b = try await make("乙"), c = try await make("丙")
         let tx = try XCTUnwrap(b.cipher), rx = try XCTUnwrap(c.cipher), relay = try XCTUnwrap(a.cipher)
         let project = UUID().uuidString, sender = UUID().uuidString, recipient = UUID().uuidString
@@ -77,7 +92,7 @@ extension PeerNetworkTests {
                   to: String = recipient, automatic: Bool = false) -> PeerRoute {
             let q = PeerQuestion(id:id,from:b.me.id,to:c.me.id,projectID:projectID,fromMembership:from,
                                  toMembership:to,text:"",automatic:automatic)
-            return PeerRoute(q,upstream:b.me.id,downstream:a.me.id)
+            return PeerRoute(q,sealed:true)
         }
         XCTAssertTrue(tx.publicKey.valid(for:b.me.id))
         XCTAssertFalse(tx.publicKey.valid(for:c.me.id))
@@ -119,7 +134,7 @@ extension PeerNetworkTests {
         try await until("第一位成员未完成迁移") { b.isOnline(a.me.id,projectID:group) }
         XCTAssertEqual(b.projects,[old])
         XCTAssertFalse(b.isOnline(c.me.id,projectID:group))
-        XCTAssertNil(b.relayKey(c.me.id,via:a.me.id))
+        XCTAssertNil(b.direct[c.me.id]?.publicKey)
         await blocked(b,c,old)
         try c.start()
         try await until("第三人未上线") { c.running }
@@ -142,13 +157,13 @@ extension PeerNetworkTests {
         let result = try await b.request(id:UUID().uuidString,memberID:c.me.id,projectID:group,
                                          question:"什么时候开放？",automatic:true)
         XCTAssertEqual(result,TeamResponse(status:.answered,text:"周三",source:"排期表"))
-        let before = try XCTUnwrap(b.relayKey(c.me.id,via:a.me.id))
+        let before = try XCTUnwrap(b.direct[c.me.id]?.publicKey)
         c.stop()
-        try await until("成员下线时未撤销公钥") { b.relayKey(c.me.id,via:a.me.id) == nil }
+        try await until("成员下线时未撤销公钥") { b.direct[c.me.id]?.publicKey == nil }
         await blocked(b,c,old)
         try c.start()
         try await until("成员重新连接后公钥未更新") { b.isOnline(c.me.id,projectID:group) }
-        let after = try XCTUnwrap(b.relayKey(c.me.id,via:a.me.id))
+        let after = try XCTUnwrap(b.direct[c.me.id]?.publicKey)
         XCTAssertEqual(before.pin,after.pin)
         XCTAssertNotEqual(before.agreement,after.agreement)
         XCTAssertEqual(a.projects,[old])

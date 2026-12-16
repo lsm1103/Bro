@@ -110,6 +110,9 @@ struct PeerLedger: Codable, Equatable {
     var awaitingMigration = [String: Set<String>]()
     // 非联系人的设备指纹首次由已核验的项目创建者提供。退出再加入或同一人建另一个项目也不替换指纹。
     var relayPins: [String: String]?
+    // 保留旧存储键，首次打开 0.8.0 工作区时按需补齐，不重建任何项目或授权。
+    var rosters: [String: PeerSigned<PeerRoster>]?
+    var revocations: [String: PeerDelivery]?
     var recentInquiries = [String]()
     var needsDelivery = Set<String>()
 
@@ -123,7 +126,8 @@ struct PeerLedger: Codable, Equatable {
         if links[id]?.bindingID != nil || needsDelivery.contains(id) || departures.contains(where: { $0.ownerID == id }) {
             return true
         }
-        return projects.contains { ($0.ownerID == me.id && $0.includes(id)) || $0.ownerID == id }
+        if revocations?.values.contains(where: { $0.pending.contains(id) }) == true { return true }
+        return projects.contains { canTalk(to: id, in: $0) }
     }
 
     mutating func updatePerson(_ person: PeerPerson) {
@@ -132,7 +136,8 @@ struct PeerLedger: Codable, Equatable {
         } else {
             links[person.id]?.card.person = person
         }
-        for i in projects.indices where projects[i].ownerID == me.id {
+        // 已直连的项目成员可以直接更新显示名。签名原件单独保留，不让名字变化影响权限。
+        for i in projects.indices where person.id == me.id || canTalk(to: person.id, in: projects[i]) {
             if let index = projects[i].members.firstIndex(where: { $0.id == person.id }) {
                 projects[i].members[index] = person
             }
@@ -157,6 +162,7 @@ struct PeerLedger: Codable, Equatable {
             needsDelivery.formUnion(project.memberIDs.subtracting([me.id]))
         }
         projects.removeAll { $0.id == id }
+        rosters?[id] = nil
         awaitingMigration[id] = nil
         for invitation in invitations where invitation.projectID == id { decisions[invitation.id] = nil }
         invitations.removeAll { $0.projectID == id }
@@ -180,6 +186,7 @@ struct PeerDirectory: Codable {
     let decisions: [String: String]
     let departures: [PeerDeparture]
     let keys: [String: PeerEnvelopeKey]
+    var mesh: PeerMesh?
 }
 
 struct PeerQuestion: Codable {
@@ -201,6 +208,8 @@ struct PeerProof: Codable {
     let key: Data
     let signature: Data
     let pairing: Bool
+    // 已加入的新人可以向尚未见过自己的同项目成员出示创建者签过的名单。
+    var introduction: PeerSigned<PeerRoster>?
 
     static func transcript(_ nonce: Data, target: String, pin: String, sender: PeerPerson,
                            port: UInt16, pairing: Bool) -> Data {
