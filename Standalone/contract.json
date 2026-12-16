@@ -1,0 +1,1083 @@
+{
+  "tools": [
+    {
+      "name": "bro_workspace",
+      "title": "布洛",
+      "description": "打开布洛工作区。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "title": "布洛"
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "app"
+          ],
+          "resourceUri": "ui://bro/v0.8.1/workspace.html"
+        },
+        "openai/outputTemplate": "ui://bro/v0.8.1/workspace.html",
+        "openai/ui": {
+          "entrypoints": [
+            {
+              "type": "global"
+            }
+          ]
+        }
+      },
+      "icons": [
+        {
+          "src": "%%ICON%%",
+          "mimeType": "image/png",
+          "sizes": [
+            "32x32"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "bro_thread",
+      "title": "布洛 · 本次协作",
+      "description": "在当前会话侧栏查看布洛协作。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "title": "布洛 · 本次协作"
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "app"
+          ],
+          "resourceUri": "ui://bro/v0.8.1/thread.html"
+        },
+        "openai/outputTemplate": "ui://bro/v0.8.1/thread.html",
+        "openai/ui": {
+          "entrypoints": [
+            {
+              "type": "thread"
+            }
+          ]
+        }
+      },
+      "icons": [
+        {
+          "src": "%%ICON%%",
+          "mimeType": "image/png",
+          "sizes": [
+            "32x32"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "bro_ui",
+      "title": "刷新布洛",
+      "description": "仅供布洛组件读取本机目录或当前会话。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "personal"
+            ]
+          },
+          "session": {
+            "type": "string",
+            "description": "仅复用当前对话中布洛返回的会话标识，不要猜测。",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "turn": {
+            "type": "string",
+            "description": "本次提问返回的轮次标识。",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "thread",
+              "workspace",
+              "answer"
+            ]
+          },
+          "displayed": {
+            "type": "string",
+            "enum": [
+              "inline",
+              "fullscreen",
+              "other"
+            ]
+          }
+        },
+        "required": [
+          "view"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "title": "刷新布洛"
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "bro_inspect",
+      "title": "布洛页面详情",
+      "description": "仅供用户在布洛管理页查看资料和记录。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "personal"
+            ]
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "state",
+              "detail"
+            ]
+          },
+          "context": {
+            "type": "string",
+            "description": "本次布洛管理页标识",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 0
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 96,
+                "minLength": 0
+              },
+              "display": {
+                "type": "string",
+                "maxLength": 96,
+                "minLength": 0
+              },
+              "address": {
+                "type": "string",
+                "maxLength": 280,
+                "minLength": 0
+              },
+              "kind": {
+                "type": "string",
+                "maxLength": 36,
+                "minLength": 0
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 0
+              },
+              "code": {
+                "type": "string",
+                "maxLength": 6,
+                "minLength": 0
+              },
+              "previous": {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 0
+              },
+              "broName": {
+                "type": "string",
+                "maxLength": 96,
+                "minLength": 0
+              },
+              "visibility": {
+                "type": "string",
+                "maxLength": 16,
+                "minLength": 0
+              },
+              "members": {
+                "type": "string",
+                "maxLength": 12000,
+                "minLength": 0
+              },
+              "revision": {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 0
+              },
+              "groupID": {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 0
+              },
+              "audience": {
+                "type": "string",
+                "maxLength": 16,
+                "minLength": 0
+              },
+              "visible": {
+                "type": "string",
+                "maxLength": 5,
+                "minLength": 0
+              },
+              "value": {
+                "type": "string",
+                "maxLength": 4000,
+                "minLength": 0
+              },
+              "project": {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 0
+              },
+              "confirmation": {
+                "type": "string",
+                "maxLength": 96,
+                "minLength": 0
+              },
+              "confirmed": {
+                "type": "string",
+                "maxLength": 5,
+                "minLength": 0
+              },
+              "enabled": {
+                "type": "string",
+                "maxLength": 5,
+                "minLength": 0
+              },
+              "primary": {
+                "type": "string",
+                "maxLength": 5,
+                "minLength": 0
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 180,
+                "minLength": 0
+              },
+              "excerpt": {
+                "type": "string",
+                "maxLength": 12000,
+                "minLength": 0
+              },
+              "member": {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 0
+              },
+              "answer": {
+                "type": "string",
+                "maxLength": 2000,
+                "minLength": 0
+              },
+              "summary": {
+                "type": "string",
+                "maxLength": 240,
+                "minLength": 0
+              },
+              "body": {
+                "type": "string",
+                "maxLength": 12000,
+                "minLength": 0
+              },
+              "provider": {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 0
+              },
+              "skills": {
+                "type": "string",
+                "maxLength": 600,
+                "minLength": 0
+              },
+              "soul": {
+                "type": "string",
+                "maxLength": 5000,
+                "minLength": 0
+              },
+              "work": {
+                "type": "string",
+                "maxLength": 16,
+                "minLength": 0
+              },
+              "other": {
+                "type": "string",
+                "maxLength": 16,
+                "minLength": 0
+              },
+              "files": {
+                "type": "string",
+                "maxLength": 16,
+                "minLength": 0
+              },
+              "personal": {
+                "type": "string",
+                "maxLength": 16,
+                "minLength": 0
+              },
+              "purpose": {
+                "type": "string",
+                "maxLength": 600,
+                "minLength": 0
+              }
+            }
+          }
+        },
+        "required": [
+          "op"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "title": "布洛页面详情"
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "bro_manage",
+      "title": "管理我的布洛",
+      "description": "仅由用户在布洛管理页点击操作。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "personal"
+            ]
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "connect",
+              "disconnect",
+              "project",
+              "saveNote",
+              "deleteNote",
+              "index",
+              "profile",
+              "personal",
+              "bind",
+              "confirm",
+              "refuse",
+              "unbind",
+              "invite",
+              "accept",
+              "decline",
+              "withdraw",
+              "removeMember",
+              "update",
+              "stopProject",
+              "leaveProject",
+              "network",
+              "pause",
+              "auto",
+              "share",
+              "policy",
+              "revokeShare",
+              "reply",
+              "reject",
+              "provider"
+            ]
+          },
+          "context": {
+            "type": "string",
+            "description": "本次布洛管理页标识",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 0
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 96,
+                "minLength": 0
+              },
+              "display": {
+                "type": "string",
+                "maxLength": 96,
+                "minLength": 0
+              },
+              "address": {
+                "type": "string",
+                "maxLength": 280,
+                "minLength": 0
+              },
+              "kind": {
+                "type": "string",
+                "maxLength": 36,
+                "minLength": 0
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 0
+              },
+              "code": {
+                "type": "string",
+                "maxLength": 6,
+                "minLength": 0
+              },
+              "previous": {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 0
+              },
+              "broName": {
+                "type": "string",
+                "maxLength": 96,
+                "minLength": 0
+              },
+              "visibility": {
+                "type": "string",
+                "maxLength": 16,
+                "minLength": 0
+              },
+              "members": {
+                "type": "string",
+                "maxLength": 12000,
+                "minLength": 0
+              },
+              "revision": {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 0
+              },
+              "groupID": {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 0
+              },
+              "audience": {
+                "type": "string",
+                "maxLength": 16,
+                "minLength": 0
+              },
+              "visible": {
+                "type": "string",
+                "maxLength": 5,
+                "minLength": 0
+              },
+              "value": {
+                "type": "string",
+                "maxLength": 4000,
+                "minLength": 0
+              },
+              "project": {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 0
+              },
+              "confirmation": {
+                "type": "string",
+                "maxLength": 96,
+                "minLength": 0
+              },
+              "confirmed": {
+                "type": "string",
+                "maxLength": 5,
+                "minLength": 0
+              },
+              "enabled": {
+                "type": "string",
+                "maxLength": 5,
+                "minLength": 0
+              },
+              "primary": {
+                "type": "string",
+                "maxLength": 5,
+                "minLength": 0
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 180,
+                "minLength": 0
+              },
+              "excerpt": {
+                "type": "string",
+                "maxLength": 12000,
+                "minLength": 0
+              },
+              "member": {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 0
+              },
+              "answer": {
+                "type": "string",
+                "maxLength": 2000,
+                "minLength": 0
+              },
+              "summary": {
+                "type": "string",
+                "maxLength": 240,
+                "minLength": 0
+              },
+              "body": {
+                "type": "string",
+                "maxLength": 12000,
+                "minLength": 0
+              },
+              "provider": {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 0
+              },
+              "skills": {
+                "type": "string",
+                "maxLength": 600,
+                "minLength": 0
+              },
+              "soul": {
+                "type": "string",
+                "maxLength": 5000,
+                "minLength": 0
+              },
+              "work": {
+                "type": "string",
+                "maxLength": 16,
+                "minLength": 0
+              },
+              "other": {
+                "type": "string",
+                "maxLength": 16,
+                "minLength": 0
+              },
+              "files": {
+                "type": "string",
+                "maxLength": 16,
+                "minLength": 0
+              },
+              "personal": {
+                "type": "string",
+                "maxLength": 16,
+                "minLength": 0
+              },
+              "purpose": {
+                "type": "string",
+                "maxLength": 600,
+                "minLength": 0
+              }
+            }
+          }
+        },
+        "required": [
+          "op"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "title": "管理我的布洛"
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "bro_status",
+      "title": "布洛工作伙伴",
+      "description": "查看我的布洛、联系人和共同项目。每人一个入口。direct 为真时可直问联系人，canAskIn 为当前可提问的共同项目，autoProjects 为允许自主咨询的项目。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "personal"
+            ]
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "title": "布洛工作伙伴"
+      }
+    },
+    {
+      "name": "bro_ask",
+      "title": "向布洛提问",
+      "description": "pending=true 表示已受理，不要重发。当前对话主持，只发必要的子问题。direct 本轮明确点名一人。联系人直问可省略项目，未绑定成员只问共同项目。auto 限允许自主咨询的项目。discuss 明确邀请两三人同题。每轮独立选择项目。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "personal"
+            ]
+          },
+          "session": {
+            "type": "string",
+            "description": "仅复用当前对话中布洛返回的会话标识，不要猜测。",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "project": {
+            "type": "string",
+            "description": "共同的项目名。直问绑定联系人时可省略。",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "direct",
+              "auto",
+              "discuss"
+            ]
+          },
+          "requestId": {
+            "type": "string",
+            "description": "本轮独立编号，同次重试必须复用",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "questions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "当前目录中对应同事的编号",
+                  "minLength": 1,
+                  "maxLength": 160
+                },
+                "question": {
+                  "type": "string",
+                  "description": "可单独发给这位同事的子问题",
+                  "minLength": 1,
+                  "maxLength": 2000
+                }
+              },
+              "required": [
+                "id",
+                "question"
+              ]
+            }
+          }
+        },
+        "required": [
+          "workspace",
+          "mode",
+          "requestId",
+          "questions"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "title": "向布洛提问"
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ],
+          "resourceUri": "ui://bro/v0.8.1/answer.html"
+        },
+        "openai/outputTemplate": "ui://bro/v0.8.1/answer.html"
+      }
+    },
+    {
+      "name": "bro_relay",
+      "title": "定向核对",
+      "description": "只在当前自主咨询中转述可转述的原话，每个收件人最多一次。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "personal"
+            ]
+          },
+          "session": {
+            "type": "string",
+            "description": "仅复用当前对话中布洛返回的会话标识，不要猜测。",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "turn": {
+            "type": "string",
+            "description": "本次提问返回的轮次标识。",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "links": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 2,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "description": "来源角色编号",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "to": {
+                  "type": "string",
+                  "description": "接收角色编号",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "quote": {
+                  "type": "string",
+                  "description": "原答复的连续片段",
+                  "minLength": 1,
+                  "maxLength": 240
+                }
+              },
+              "required": [
+                "from",
+                "to",
+                "quote"
+              ]
+            }
+          }
+        },
+        "required": [
+          "workspace",
+          "session",
+          "turn",
+          "links"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "title": "定向核对"
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ],
+          "resourceUri": "ui://bro/v0.8.1/answer.html"
+        },
+        "openai/outputTemplate": "ui://bro/v0.8.1/answer.html"
+      }
+    },
+    {
+      "name": "bro_finish",
+      "title": "记录主持结论",
+      "description": "只把当前 Codex 面向用户的最终简短结论记入对应布洛轮次。点名直接回复已保存。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "personal"
+            ]
+          },
+          "session": {
+            "type": "string",
+            "description": "仅复用当前对话中布洛返回的会话标识，不要猜测。",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "turn": {
+            "type": "string",
+            "description": "本次提问返回的轮次标识。",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "conclusion": {
+            "type": "string",
+            "description": "最终结论，不含整段对话或内部推理",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "workspace",
+          "session",
+          "turn",
+          "conclusion"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "title": "记录主持结论"
+      }
+    },
+    {
+      "name": "bro_session",
+      "title": "查看本次协作",
+      "description": "查看本对话的布洛协作。指定 turn 只查询该轮最新状态和答复，无需重发。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "personal"
+            ]
+          },
+          "session": {
+            "type": "string",
+            "description": "仅复用当前对话中布洛返回的会话标识，不要猜测。",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "turn": {
+            "type": "string",
+            "description": "本次提问返回的轮次标识。",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "workspace",
+          "session"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "title": "查看本次协作"
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ],
+          "resourceUri": "ui://bro/v0.8.1/thread.html"
+        },
+        "openai/outputTemplate": "ui://bro/v0.8.1/thread.html"
+      }
+    },
+    {
+      "name": "bro_panel",
+      "title": "打开布洛分栏",
+      "description": "用户要看右侧分栏且没有宿主原生入口时，取得仅限本机的临时地址。仅用 open_in_codex 的右侧浏览器展示，不转发链接。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "personal"
+            ]
+          },
+          "session": {
+            "type": "string",
+            "description": "仅复用当前对话中布洛返回的会话标识，不要猜测。",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "thread",
+              "workspace"
+            ]
+          }
+        },
+        "required": [
+          "workspace",
+          "view"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "title": "打开布洛分栏"
+      }
+    },
+    {
+      "name": "bro_open",
+      "title": "在布洛中打开",
+      "description": "打开本机布洛。可前往会话、我的布洛、联系人、项目、知识库、共享授权或读取记录。仅导航。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "personal"
+            ]
+          },
+          "session": {
+            "type": "string",
+            "description": "仅复用当前对话中布洛返回的会话标识，不要猜测。",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "page": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "agents",
+              "team",
+              "projects",
+              "knowledge",
+              "grants",
+              "audit"
+            ]
+          }
+        },
+        "required": [
+          "page"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "title": "在布洛中打开"
+      }
+    }
+  ],
+  "resources": [
+    {
+      "uri": "ui://bro/v0.8.1/workspace.html",
+      "name": "布洛",
+      "mimeType": "text/html;profile=mcp-app",
+      "_meta": {
+        "openai/ui": {
+          "availableDisplayModes": [
+            "inline",
+            "fullscreen"
+          ],
+          "preferredDisplayMode": "fullscreen"
+        },
+        "ui": {
+          "prefersBorder": false,
+          "csp": {
+            "connectDomains": [],
+            "resourceDomains": []
+          }
+        }
+      }
+    },
+    {
+      "uri": "ui://bro/v0.8.1/thread.html",
+      "name": "本次协作",
+      "mimeType": "text/html;profile=mcp-app",
+      "_meta": {
+        "openai/ui": {
+          "availableDisplayModes": [
+            "inline",
+            "fullscreen"
+          ],
+          "preferredDisplayMode": "fullscreen"
+        },
+        "ui": {
+          "prefersBorder": false,
+          "csp": {
+            "connectDomains": [],
+            "resourceDomains": []
+          }
+        }
+      }
+    },
+    {
+      "uri": "ui://bro/v0.8.1/answer.html",
+      "name": "布洛答复",
+      "mimeType": "text/html;profile=mcp-app",
+      "_meta": {
+        "openai/ui": {
+          "availableDisplayModes": [
+            "inline",
+            "fullscreen"
+          ],
+          "preferredDisplayMode": "inline"
+        },
+        "ui": {
+          "prefersBorder": true,
+          "csp": {
+            "connectDomains": [],
+            "resourceDomains": []
+          }
+        }
+      }
+    }
+  ]
+}

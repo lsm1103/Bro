@@ -1,0 +1,26 @@
+import { daemon, call, stop, ensure, status, dir } from "./daemon.js";
+import { serve, version } from "./protocol.js";
+import { check } from "./identity.js";
+import { complete, adapters } from "./acp.js";
+async function main() {
+  const [op, host = "codex"] = process.argv.slice(2);
+  check(
+    +process.versions.node.split(".")[0] >= 22,
+    "需要 Node.js 22 或更高版本",
+  );
+  check(Object.hasOwn(adapters, host), "请选择 codex、claude 或 antigravity");
+  if (op === "daemon") return daemon(host);
+  if (op === "mcp") return serve(host, call);
+  if (op === "stop") return stop();
+  if (op === "start") return console.log(await ensure(host));
+  if (op === "status") return console.log((await status()) || "尚未运行");
+  if (op === "check")
+    return console.log((await complete(dir, host)) ? "适配器已连接" : "未连接");
+  if (op === "open")
+    return call({ host, name: "bro_open", args: { page: "agents" } });
+  console.log("布洛", version);
+}
+main().catch((e) => {
+  console.error(e.message);
+  process.exit(1);
+});

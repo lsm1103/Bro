@@ -133,9 +133,9 @@ window.broConsole=(()=>{
   }
   function page(d){
     if(!d.managed){
-      const block=empty("连接这台 Mac 上的布洛","在 Codex 里添加联系人、加入项目和管理知识。个人资料默认不共享。",
+      const block=empty(d.standalone?"启用这台电脑的布洛":"连接这台 Mac 上的布洛","添加联系人、加入项目和管理知识。个人资料默认不共享。",
         strong("连接我的工作区",connect,"open"));
-      block.append(muted("只需在布洛客户端确认一次。随时可在设置里关闭。"));
+      block.append(muted(d.standalone?"允许当前插件管理本机工作区，可随时关闭。":"只需在布洛客户端确认一次。随时可在设置里关闭。"));
       return el("div","workspace console",block);
     }
     if(d.consoleVersion!==8||!d.profile)return empty("请更新布洛客户端","请打开布洛，更新到 0.8.1 或更新版本。",action("刷新",refresh,"refresh"));
@@ -147,7 +147,7 @@ window.broConsole=(()=>{
       el("div","brand",brand,"布洛",t.name?el("span","team-label",t.name):null),
       row(t.ready?badge(!t.running?"未连接":t.paused?"已暂停回答":"局域网在线",t.running&&!t.paused?"on":""):badge("本机工作区"),
         d.waiting?strong(d.waiting+" 待回复",()=>choose("audit","pending"),"inbox"):null,
-        action("刷新",refresh,"refresh","icon"),action("打开布洛客户端",()=>openNative(pageKey==="settings"?"agents":pageKey),"open","icon")));
+        action("刷新",refresh,"refresh","icon"),d.standalone?null:action("打开布洛客户端",()=>openNative(pageKey==="settings"?"agents":pageKey),"open","icon")));
     const nav=el("nav");nav.setAttribute("aria-label","工作区导航");
     for(const [k,title] of Object.entries(labels)){
       if(k==="knowledge"||k==="settings")nav.append(el("div","divider"));
@@ -275,7 +275,7 @@ window.broConsole=(()=>{
     if(canDraft)return draft(r);
     const line=(name?"在「"+name+"」项目里":"")+"用布洛问"+m.name+"（"+m.broName+"），";
     const box=area("",line,2);box.readOnly=true;
-    modal("在 Codex 里问 "+m.name,stack(text("复制到任意会话，补充问题后发送。"),box),[
+    modal("在 "+(data.hostName||"Codex")+" 里问 "+m.name,stack(text("复制到任意会话，补充问题后发送。"),box),[
       strong("复制点名",async()=>{
         try{await navigator.clipboard.writeText(line);close();notify("已复制，粘贴到会话后补充问题。")}
         catch{box.focus();box.select();error("已选中，请按 ⌘C 复制。")}
@@ -404,7 +404,7 @@ window.broConsole=(()=>{
     }
   }
   function notePage(n){
-    heading(n,"文档先保存在我的 Mac。只有我选中的版本才可用于项目问答。",strong("写知识",()=>noteForm(),"plus"));
+    heading(n,"文档先保存在这台电脑。只有我选中的版本才可用于项目问答。",strong("写知识",()=>noteForm(),"plus"));
     listing(n,data.knowledge,a=>{
       const shared=data.grants.filter(g=>g.type==="share"&&g.active&&g.document===a.id);
       return el("article","item",el("div","idIcon",icon("note")),
@@ -571,6 +571,13 @@ window.broConsole=(()=>{
       toggle("局域网连接","断开会停止咨询。已有联系人和项目继续保留在本机。",t.running,
         v=>v?change("network",{enabled:true}):confirmation("断开局域网连接？","本机参与的咨询会中断。其他在线成员仍可互问。","断开",()=>change("network",{enabled:false}),true)),
       visibilitySwitch(),receiveSwitch()));
+    if(data.standalone){
+      const provider=select([["codex","Codex"],["claude","Claude Code"],["antigravity","Antigravity"]],t.providerID);
+      n.append(el("section","policy",lead("模型连接","接收同事问题时使用。请先安装对应适配器并完成宿主登录。"),field("回答问题的模型",provider),row(
+        strong("保存连接",()=>change("provider",{provider:provider.value},"已保存模型连接")),
+        action("测试连接",()=>change("provider",{provider:provider.value,kind:"test"},"ACP 协议连接成功；实际回答仍取决于登录和额度。")))));
+      n.append(text("独立后台随插件启动。关闭聊天或管理页后仍可接收提问；电脑关机或休眠时离线。插件版本由宿主或插件安装命令更新。"));
+    }
     if(u){
       const auto=toggle("自动检查并安装","布洛运行时每 6 小时检查一次。签名和安装包校验通过后，空闲时一并更新客户端及已安装的 Codex 插件。",u.automatic,
         on=>change("update",{kind:"automatic",enabled:on},on?"已开启自动更新":"已关闭自动更新"));
@@ -581,8 +588,8 @@ window.broConsole=(()=>{
       n.append(el("section","policy",spread(lead("版本更新","布洛 "+u.current+(u.latest?" · 最新 "+u.latest:"")),row(checkNow,u.ready?install:null)),
         text(u.status),u.checked?muted("上次检查 · "+asDate(u.checked)):null,auto));
     }
-    n.append(el("div","item",lead("允许 Codex 连接","关闭后会停止插件咨询。下次连接需重新确认。"),
-      action("关闭连接",()=>confirmation("关闭 Codex 连接？","已有的项目、联系人和资料都会保留。","关闭连接",()=>change("disconnect")))));
+    n.append(el("div","item",lead("允许当前宿主连接","关闭后会停止插件咨询。下次连接需重新确认。"),
+      action("关闭连接",()=>confirmation("关闭当前宿主连接？","已有的项目、联系人和资料都会保留。","关闭连接",()=>change("disconnect")))));
   }
   const isBusy=()=>!!dialog||saving||connecting||!!document.activeElement?.matches("input,select,textarea");
   return {page,connect,before,reset,busy:isBusy,watch:()=>data?.managed&&!isBusy()&&

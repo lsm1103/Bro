@@ -86,7 +86,7 @@ export async function complete(
     windowsHide: true,
     stdio: ["pipe", "pipe", "ignore"],
   });
-  const closed = new Promise(resolve => child.once("close", resolve));
+  const closed = new Promise((resolve) => child.once("close", resolve));
   const abort = () => child.kill();
   child.on("error", () => child.stdout.destroy());
   child.stdin.on("error", abort);
