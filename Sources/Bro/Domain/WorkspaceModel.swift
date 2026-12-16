@@ -1,0 +1,402 @@
+import AppKit
+import SwiftUI
+import BroACP
+import BroStorage
+
+enum Panel: Identifiable {
+    case settings, archived, agent(AgentProfile), person, grant, record(String), note(KnowledgeDocument)
+
+    var id: String {
+        switch self {
+        case .settings: "settings"
+        case .archived: "archived"
+        case .agent(let v): "agent." + v.id
+        case .person: "person"
+        case .grant: "grant"
+        case .record(let v): "audit." + v
+        case .note(let v): "knowledge." + v.id
+        }
+    }
+}
+
+@MainActor
+final class WorkspaceModel: ObservableObject {
+    @Published var page: Page = .chat {
+        didSet {
+            if page != .chat { workspaceSection = page }
+            if page == .knowledge { refreshNotes() }
+        }
+    }
+    private(set) var workspaceSection: Page = .agents
+    @Published var inspectorVisible = false
+    @Published private(set) var inspectedTurnID: String?
+    @Published private(set) var inspectedMessageID: String?
+    @Published var sidebarVisible = true
+    @Published var searchVisible = false
+    @Published var panel: Panel?
+    @Published var errorMessage: String?
+    @Published var isDemo: Bool
+    @Published var codexEnabled = false
+    var codexManagementRequested = false
+    var codexControlID = UUID().uuidString
+    var managedByCodex: Bool { !isDemo && codexEnabled && prefs.codexManagement == true }
+    @Published var codexConnectionIssue: String?
+    var codexJobs = Set<String>()
+    @Published var projects: [String] = []
+    @Published var people: [Person] = []
+    @Published var agents: [AgentProfile] = []
+    @Published var histories: [String: [ChatMessage]] = [:]
+    @Published var allSessions: [ChatSession] = []
+    @Published var prefs: Preferences
+    @Published var grants: [Grant] = []
+    @Published var records: [ReadRecord] = []
+    @Published var documents: [KnowledgeDocument] = []
+    @Published var tasks: [String: Task<Void, Never>] = [:]
+    @Published var statuses: [String: String] = [:]
+    @Published var notification: String?
+    private var notificationTask: Task<Void, Never>?
+    var store: LocalStore
+    let team = TeamCoordinator()
+    let root: URL
+    let rememberChoice: Bool
+    var runGrants: [String: Set<String>] = [:]
+    var transport: (String, ACPConfiguration) -> AsyncThrowingStream<ACPEvent, Error> = {
+        ACPClient.stream(prompt: $0, configuration: $1, timeout: $1.restrictedTeamTurn == true ? 48 : 180)
+    }
+
+    init(root: URL, demo: Bool, rememberChoice: Bool = false) throws {
+        self.root = root
+        self.rememberChoice = rememberChoice
+        let store = try LocalStore(directory: root.appendingPathComponent(demo ? "Examples" : "Workspace", isDirectory: true))
+        self.store = store
+        self.isDemo = demo
+        self.codexEnabled = demo
+        self.prefs = try FirstRun.prepare(store, demo: demo)
+        try loadData(from: store, settings: prefs)
+        self.codexEnabled = demo || prefs.codexManagement == true
+        team.bind(self)
+    }
+
+    private func loadData(from db: LocalStore, settings: Preferences) throws {
+        let persons = try db.all(Person.self, from: .members)
+        let roles = try db.all(AgentProfile.self, from: .agents)
+        let projectNames = try db.all(ProjectRecord.self, from: .projects).map(\.name)
+        let sessions = try db.all(ChatSession.self, from: .sessions)
+        var lines = try db.all(ChatMessage.self, from: .messages)
+        let grants = try db.all(Grant.self, from: .grants)
+        var audits = try db.all(ReadRecord.self, from: .audits)
+        guard roles.contains(where: { $0.id == settings.primaryID && $0.enabled && $0.isMine }),
+              sessions.contains(where: { $0.id == settings.currentID && !$0.archived }) else {
+            throw BroError.message("无法找到工作区的主 Agent 或当前会话。已保留原有数据。")
+        }
+        // 上次退出时尚未完成的内容保留在原位置，不会在打开应用时自动重发。
+        try db.transaction {
+            for i in lines.indices where lines[i].isStreaming {
+                lines[i].isStreaming = false
+                lines[i].interrupted = true
+                lines[i].text += "\n（上次回复已中断）"
+                try db.put(lines[i], in: .messages, id: lines[i].id, sessionID: lines[i].sessionID)
+            }
+            for i in audits.indices where audits[i].finishedAt == nil {
+                audits[i].finishedAt = Date()
+                audits[i].outcome = "已中断"
+                try db.put(audits[i], in: .audits, id: audits[i].id, sessionID: audits[i].sessionID)
+            }
+        }
+        let notes = try db.documents()
+        self.store = db
+        self.prefs = settings
+        self.agents = roles
+        self.people = persons
+        self.projects = projectNames
+        self.allSessions = sessions
+        self.histories = Dictionary(grouping: lines, by: \.sessionID)
+        self.grants = grants
+        self.records = audits.sorted { $0.createdAt > $1.createdAt }
+        self.documents = notes
+    }
+
+    var sessions: [ChatSession] { allSessions.filter { !$0.archived }.sorted { $0.updatedAt > $1.updatedAt } }
+    var session: ChatSession { allSessions.first { $0.id == prefs.currentID } ?? ChatSession(project: projects.first ?? "我的项目") }
+    var messages: [ChatMessage] { histories[prefs.currentID] ?? [] }
+    var availableAgents: [AgentProfile] {
+        agents.filter(\.enabled) + (team.settings?.project == session.project ? team.directoryProfiles.filter(\.enabled) : [])
+    }
+    var primary: AgentProfile { agent(prefs.primaryID) ?? .create(for: FirstRun.owner, provider: .codex, role: "工作助手") }
+    var participants: [AgentProfile] { session.participantIDs.compactMap { agent($0) } }
+    var targets: [AgentProfile] { session.targetIDs.compactMap { agent($0) }.filter { $0.enabled && (!$0.isRemote || session.project == team.settings?.project) } }
+    var status: String { statuses[prefs.currentID] ?? "" }
+    var isRunning: Bool { tasks[prefs.currentID] != nil }
+    var inspectedTurn: String? { inspectedTurnID ?? messages.last?.turnID }
+    var turnMessages: [ChatMessage] {
+        guard let turn = inspectedTurn else { return [] }
+        return messages.filter { $0.turnID == turn }
+    }
+    var turnRecords: [ReadRecord] {
+        guard let turn = inspectedTurn else { return [] }
+        return records.filter { $0.sessionID == prefs.currentID && $0.turnID == turn }.reversed()
+    }
+
+    func openWorkspace() { page = workspaceSection }
+
+    func allowCodex(_ enabled: Bool) {
+        if !enabled && !isDemo && prefs.codexManagement == true {
+            guard perform({ try rememberCodex(false) }) else { return }
+        }
+        codexControlID = UUID().uuidString
+        codexEnabled = enabled
+        if !enabled {
+            for sid in codexJobs { tasks[sid]?.cancel() }
+        }
+    }
+
+    /// 由原生确认框或本机设置调用。模型工具不得自行把一次访问升级为管理权限。
+    func rememberCodex(_ enabled: Bool) throws {
+        guard !isDemo else { throw BroError.message("请先切换到个人工作区。") }
+        if enabled, team.local != nil, team.local?.projectPolicy == nil {
+            try team.setPolicy(ProjectPolicy())
+        }
+        var next = prefs
+        next.codexManagement = enabled
+        try store.put(next, in: .settings, id: FirstRun.settingsID)
+        prefs = next
+        codexControlID = UUID().uuidString
+        codexEnabled = enabled
+        if !enabled {
+            for sid in codexJobs { tasks[sid]?.cancel() }
+        }
+    }
+
+    func inspect(_ message: ChatMessage? = nil) {
+        if let message, !messages.contains(where: { $0.id == message.id && $0.turnID == message.turnID }) { return }
+        inspectedTurnID = message?.turnID
+        inspectedMessageID = message?.kind == .user ? nil : message?.id
+        inspectorVisible = true
+    }
+
+    func resetInspection() {
+        inspectedTurnID = nil
+        inspectedMessageID = nil
+    }
+
+    func toggleInspector() {
+        if inspectorVisible { inspectorVisible = false }
+        else { inspect() }
+    }
+    var grantSummary: String {
+        let count = grants.filter { $0.active && $0.project == session.project }.count
+        return count > 0 ? "三级共享 · \(count) 段已授权" : "未授权额外资料"
+    }
+    var canSend: Bool {
+        guard !draft.trimmed.isEmpty, !isRunning else { return false }
+        switch mode {
+        case .auto, .solo: return true
+        case .direct: return targets.count == 1
+        case .discuss: return targets.count >= 2
+        }
+    }
+
+    func agent(_ id: String?) -> AgentProfile? {
+        guard let id else { return nil }
+        if id.hasPrefix("lan.") { return team.directoryProfiles.first { $0.id == id } }
+        return agents.first { $0.id == id }
+    }
+
+    var draft: String {
+        get { session.draft }
+        set {
+            guard session.draft != newValue else { return }
+            updateSession(session.id) { $0.draft = newValue }
+        }
+    }
+
+    var mode: ChatMode {
+        get { session.mode }
+        set {
+            updateSession(session.id) {
+                $0.mode = newValue
+                if [.auto, .solo].contains(newValue) { $0.targetIDs = [] }
+                if newValue == .direct { $0.targetIDs = Array($0.targetIDs.prefix(1)) }
+            }
+        }
+    }
+
+    func toggleTarget(_ id: String) {
+        guard agent(id)?.enabled == true else { return }
+        updateSession(session.id) { s in
+            let removing = s.targetIDs.contains(id)
+            if removing { s.targetIDs.removeAll { $0 == id } }
+            else { s.targetIDs.append(id); s.excludedIDs.removeAll { $0 == id } }
+            if s.targetIDs.isEmpty { s.mode = .auto }
+            else if s.targetIDs.count == 1 {
+                if s.mode != .discuss || removing { s.mode = .direct }
+            } else { s.mode = .discuss }
+        }
+    }
+
+    func removeParticipant(_ id: String) {
+        guard id != primary.id else { return }
+        if let active = tasks[session.id] {
+            active.cancel()
+            announce("已停止本轮协作，避免再次发给移出的角色")
+        }
+        updateSession(session.id) {
+            $0.participantIDs.removeAll { $0 == id }
+            $0.targetIDs.removeAll { $0 == id }
+            if !$0.excludedIDs.contains(id) { $0.excludedIDs.append(id) }
+            if $0.mode == .discuss && $0.targetIDs.count == 1 { $0.mode = .direct }
+            if $0.targetIDs.isEmpty && $0.mode != .solo { $0.mode = .auto }
+        }
+    }
+
+    @discardableResult
+    func perform(_ body: () throws -> Void) -> Bool {
+        do { try body(); return true }
+        catch { errorMessage = error.localizedDescription; return false }
+    }
+
+    func announce(_ message: String) {
+        notificationTask?.cancel()
+        notification = message
+        notificationTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.3))
+            guard !Task.isCancelled else { return }
+            self?.notification = nil
+        }
+    }
+
+    func replaceSession(_ updated: ChatSession) {
+        if let i = allSessions.firstIndex(where: { $0.id == updated.id }) { allSessions[i] = updated }
+        else { allSessions.append(updated) }
+    }
+
+    func updateSession(_ id: String, change: (inout ChatSession) -> Void) {
+        guard var s = allSessions.first(where: { $0.id == id }) else { return }
+        change(&s)
+        if perform({ try store.put(s, in: .sessions, id: id) }) { replaceSession(s) }
+    }
+
+    private func activate(_ s: ChatSession, archiving previous: ChatSession? = nil) {
+        var settings = prefs
+        settings.currentID = s.id
+        guard perform({
+            try store.transaction {
+                if let previous { try store.put(previous, in: .sessions, id: previous.id) }
+                try store.put(ProjectRecord(name: s.project), in: .projects, id: s.project)
+                try store.put(s, in: .sessions, id: s.id)
+                try store.put(settings, in: .settings, id: FirstRun.settingsID)
+            }
+        }) else { return }
+        if let previous { replaceSession(previous) }
+        if !projects.contains(s.project) { projects.append(s.project) }
+        replaceSession(s)
+        if s.id != prefs.currentID { resetInspection() }
+        prefs = settings
+        panel = nil
+        searchVisible = false
+        page = .chat
+    }
+
+    func newSession(project: String? = nil) {
+        let name = project?.trimmed ?? session.project
+        guard !name.isEmpty else { return }
+        if session.project == name && messages.isEmpty && draft.trimmed.isEmpty && session.title == "新会话" {
+            mode = .auto
+            page = .chat
+            searchVisible = false
+            panel = nil
+            return
+        }
+        activate(ChatSession(project: name, participantIDs: [primary.id]))
+    }
+
+    func openSession(_ id: String) {
+        guard var next = allSessions.first(where: { $0.id == id }) else { return }
+        next.archived = false
+        activate(next)
+    }
+
+    func renameSession(_ id: String, to name: String) {
+        guard !name.trimmed.isEmpty else { return }
+        updateSession(id) { $0.title = name.trimmed }
+    }
+
+    func archiveSession(_ id: String) {
+        guard var old = allSessions.first(where: { $0.id == id }) else { return }
+        guard tasks[id] == nil else { announce("请先停止这条会话中的回复"); return }
+        old.archived = true
+        if prefs.currentID == id {
+            let next = sessions.first { $0.id != id } ?? ChatSession(project: old.project, participantIDs: [primary.id])
+            activate(next, archiving: old)
+        } else {
+            updateSession(id) { $0.archived = true }
+        }
+        team.desk.revalidate()
+        announce("会话已归档，可在设置中恢复")
+    }
+
+    func setProject(_ name: String) {
+        let name = name.trimmed
+        guard messages.isEmpty, !name.isEmpty, name != session.project else { return }
+        var s = session
+        s.project = name
+        s.targetIDs.removeAll { $0.hasPrefix("lan.") }
+        if s.targetIDs.isEmpty && s.mode != .solo { s.mode = .auto }
+        activate(s)
+    }
+
+    func search(_ query: String) -> [ChatSession] {
+        let q = query.trimmed
+        guard !q.isEmpty else { return sessions }
+        return sessions.filter { s in
+            [s.title, s.project, s.draft].contains { $0.localizedCaseInsensitiveContains(q) }
+                || (histories[s.id] ?? []).contains { $0.text.localizedCaseInsensitiveContains(q) }
+        }
+    }
+
+    func switchWorkspace() {
+        guard tasks.isEmpty else { errorMessage = "请等待所有会话完成或先停止回复。"; return }
+        let toDemo = !isDemo
+        team.resetNetwork()
+        guard perform({
+            let db = try LocalStore(directory: root.appendingPathComponent(toDemo ? "Examples" : "Workspace", isDirectory: true))
+            let settings = try FirstRun.prepare(db, demo: toDemo)
+            try loadData(from: db, settings: settings)
+        }) else { team.bind(self); return }
+        statuses = [:]
+        runGrants = [:]
+        resetInspection()
+        inspectorVisible = false
+        workspaceSection = .agents
+        isDemo = toDemo
+        team.bind(self)
+        allowCodex(toDemo || prefs.codexManagement == true)
+        if rememberChoice { UserDefaults.standard.set(!toDemo, forKey: "usePersonalWorkspace") }
+        panel = nil
+        searchVisible = false
+        page = .chat
+        announce(toDemo ? "已切换到离线演示" : "已切换到本机工作区")
+    }
+
+    func showSettings() { panel = .settings }
+    func openAudit(_ id: String) { panel = .record(id) }
+
+    func refreshNotes() {
+        perform { try synchronizeDocuments() }
+    }
+
+    func isSaved(_ message: ChatMessage) -> Bool {
+        documents.contains { $0.sourceMessageID == message.id }
+    }
+
+    func saveAsKnowledge(_ message: ChatMessage) {
+        if let saved = documents.first(where: { $0.sourceMessageID == message.id }) {
+            panel = .note(saved)
+        } else if let s = allSessions.first(where: { $0.id == message.sessionID }) {
+            panel = .note(KnowledgeDocument(title: s.title, body: message.text, project: s.project,
+                                            source: s.title, sourceSessionID: s.id, sourceMessageID: message.id))
+        }
+    }
+
+    func openKnowledgeDirectory() { NSWorkspace.shared.open(store.knowledgeDirectory) }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "bro-local",
+  "interface": { "displayName": "布洛本机" },
+  "plugins": [{
+    "name": "bro",
+    "source": { "source": "local", "path": "./plugins/bro" },
+    "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+    "category": "Productivity"
+  }]
+}

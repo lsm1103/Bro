@@ -1,0 +1,4 @@
+interface:
+  display_name: "布洛"
+  short_description: "在当前会话向布洛的工作伙伴提问、讨论、查看协作记录"
+  default_prompt: "用 $bro:bro 向后端询问，交卷超时重试应该用哪个编号？"

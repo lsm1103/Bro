@@ -1,0 +1,256 @@
+import Foundation
+import CryptoKit
+
+extension TeamCoordinator {
+    static func localAddress() -> String { LANAddress.localAddress() }
+
+    func browse() {
+        guard active, !browsing, !busy, local == nil else { return }
+        clearIssue()
+        let finder = LANDiscovery()
+        discovery = finder
+        browsing = true
+        finder.onChange = { [weak self] in self?.nearby = $0 }
+        finder.onNotice = { [weak self] in self?.issue = $0 }
+        finder.onError = { [weak self] error in self?.stopBrowsing(); self?.issue = error }
+        do { try finder.start() }
+        catch { stopBrowsing(); issue = "无法发现团队，请粘贴完整邀请直接连接。" }
+    }
+
+    func stopBrowsing() {
+        discovery?.stop()
+        discovery = nil
+        nearby = []
+        browsing = false
+    }
+
+    func startHost(_ info: TeamLocalState) {
+        guard let model, active else { return }
+        status = "正在启动团队服务"
+        do {
+            let service = try LANHost(directory: model.store.directory)
+            guard info.pin.isEmpty || info.pin == service.pin else {
+                throw BroError.message("主机密钥已改变。请恢复原密钥，或解散旧团队后重新邀请。")
+            }
+            let router = TeamHub(team: info.identity, accounts: info.accounts)
+            hub = router
+            host = service
+            router.onLocal = { [weak self] in self?.process($0) }
+            router.onPending = { [weak self] requests in
+                self?.pending = requests
+                if !requests.isEmpty { self?.model?.announce("有一位同事申请加入，请在团队页核对") }
+            }
+            router.onTokenUsed = { [weak self] in self?.cancelInvite() }
+            router.onStore = { [weak self] accounts in
+                guard let self, var value = self.local, self.hostReady else { throw BroError.message("主机已停止。") }
+                value.accounts = accounts
+                try self.persist(value)
+            }
+            router.onIssue = { [weak self] in self?.issue = $0 }
+            service.onReady = { [weak self, weak service] port in
+                guard let self, let service, self.host === service else { return }
+                guard self.change({ current in
+                    current.address = Self.localAddress()
+                    current.port = port
+                    current.pin = service.pin
+                    current.resume = true
+                }) else { self.resetNetwork(); return }
+                self.busy = false
+                self.connected = true
+                self.status = "团队服务运行中"
+                self.refreshRoles()
+                self.updatePublications()
+            }
+            service.onAccept = { [weak router] channel in router?.accept(channel) }
+            service.onNotice = { [weak self] in self?.issue = $0 }
+            service.onError = { [weak self, weak service] message in
+                guard let self, self.host === service else { return }
+                self.resetNetwork()
+                self.status = "服务未启动"
+                self.issue = message
+            }
+            try service.start(name: info.identity.name, port: info.port, loopbackOnly: loopbackOnly)
+        } catch {
+            resetNetwork()
+            status = "服务未启动"
+            issue = error.localizedDescription
+        }
+    }
+
+    func join(invite: String, displayName: String, service: LANService? = nil, address: String = "", policy: ProjectPolicy = ProjectPolicy()) {
+        guard active, !busy, local == nil else { return }
+        guard TeamCheck.line(displayName, max: 24) else { issue = "请填写 1 至 24 字的单行显示名。"; return }
+        do {
+            let token = try TeamInvite.decode(invite)
+            let endpoint = try Self.destination(address, token: token)
+            let connection = try service.map { try LANChannel(service: $0, pin: token.pin) }
+                ?? LANChannel(host: endpoint.0, port: endpoint.1, pin: token.pin)
+            resetNetwork()
+            clearIssue()
+            let identity = TeamIdentity(teamID: token.teamID, name: "", project: "", memberID: "",
+                                        displayName: displayName, isHost: false)
+            let state = TeamLocalState(identity: identity, address: endpoint.0, port: endpoint.1, pin: token.pin,
+                                       privateKey: Curve25519.Signing.PrivateKey().rawRepresentation, projectPolicy: policy)
+            attach(connection, info: state, inviteKey: token.secret)
+        } catch { issue = error.localizedDescription }
+    }
+
+    private static func destination(_ address: String, token: TeamInvite) throws -> (String, UInt16) {
+        let input = address.trimmed
+        if input.isEmpty { return (token.host, token.port) }
+        let parts = input.split(separator: ":", omittingEmptySubsequences: false)
+        if parts.count == 2 {
+            guard let port = UInt16(parts[1]), port != 0 else { throw BroError.message("请填写有效的主机端口。") }
+            return (String(parts[0]), port)
+        }
+        if input.hasPrefix("["), let end = input.firstIndex(of: "]") {
+            let host = String(input[input.index(after: input.startIndex)..<end])
+            let rest = input[input.index(after: end)...]
+            if rest.isEmpty { return (host, token.port) }
+            guard rest.first == ":", let port = UInt16(rest.dropFirst()), port > 0 else {
+                throw BroError.message("主机地址的端口格式有误。")
+            }
+            return (host, port)
+        }
+        return (input, token.port)
+    }
+
+    func connectSaved(_ info: TeamLocalState, service: LANService? = nil) {
+        lastAttemptWasDiscovery = service != nil
+        guard active, let key = info.privateKey, key.count == 32 else {
+            busy = false
+            issue = "未找到此设备的原始身份，请重新加入。"
+            return
+        }
+        do {
+            let link = try service.map { try LANChannel(service: $0, pin: info.pin) }
+                ?? LANChannel(host: info.address, port: info.port, pin: info.pin)
+            attach(link, info: info, inviteKey: nil)
+        } catch {
+            busy = false
+            issue = error.localizedDescription
+        }
+    }
+
+    private func attach(_ link: LANChannel, info: TeamLocalState, inviteKey: Data?) {
+        guard let rawKey = info.privateKey, let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: rawKey) else {
+            busy = false
+            issue = "无法建立本机设备身份。"
+            return
+        }
+        channel = link
+        lastSignal = Date()
+        busy = true
+        status = "正在验证团队服务"
+        let identity = info.identity
+        var didRespond = false
+        link.onFrame = { [weak self, weak link] data in
+            guard let self, let link, self.channel === link, self.active else { return }
+            guard let message = try? JSONDecoder().decode(TeamFrame.self, from: data) else {
+                return self.abortConnection("主机返回了无效数据。")
+            }
+            self.lastSignal = Date()
+            switch message {
+            case let .challenge(teamID, nonce):
+                guard teamID == identity.teamID, nonce.count == 32, !self.connected, !didRespond else {
+                    return self.abortConnection("团队身份与邀请不一致。")
+                }
+                didRespond = true
+                let id = inviteKey == nil ? identity.memberID : nil
+                let bytes = TeamClaim.signedBytes(teamID: teamID, challenge: nonce, memberID: id, name: identity.displayName)
+                guard let proof = try? key.signature(for: bytes) else { return self.abortConnection("无法验证本机身份。") }
+                let claim = TeamClaim(memberID: id, name: identity.displayName,
+                                      deviceKey: key.publicKey.rawRepresentation, proof: proof, invite: inviteKey)
+                if !link.transmit(.claim(claim)) { self.abortConnection("身份验证未完成。") }
+            case .waiting(let code):
+                guard !self.connected, didRespond, inviteKey != nil, self.joinCode.isEmpty,
+                      code.count == 6, code.allSatisfy(\.isNumber) else { return self.abortConnection("入组核对码无效。") }
+                self.joinCode = code
+                self.status = "等待发起人核对"
+            case .welcome(let joined):
+                guard !self.connected, didRespond, !joined.isHost, joined.teamID == identity.teamID,
+                      joined.displayName == identity.displayName, UUID(uuidString: joined.memberID) != nil,
+                      TeamCheck.line(joined.project, max: 48), TeamCheck.line(joined.name, max: 24),
+                      inviteKey != nil ? !self.joinCode.isEmpty : joined == identity else {
+                    return self.abortConnection("返回的成员身份不匹配，请重新加入。")
+                }
+                // 等待重连期间可能已经暂停、撤销或下架，不能用旧连接的快照覆盖新选择。
+                var current = self.local ?? info
+                current.identity = joined
+                current.resume = true
+                do { try self.persist(current) }
+                catch { return self.abortConnection("本机未能保存入组信息。") }
+                self.lastAttemptWasDiscovery = false
+                self.busy = false
+                self.connected = true
+                self.issue = ""
+                self.joinCode = ""
+                self.status = "已连接团队"
+                self.refreshRoles()
+                self.updatePublications()
+            case .refused(let message):
+                self.abortConnection(message.singleLine.shortened(100))
+            default:
+                guard self.connected else { return self.abortConnection("设备身份未通过验证。") }
+                self.process(message)
+            }
+        }
+        link.onClose = { [weak self, weak link] error in
+            guard let self, self.channel === link else { return }
+            self.abortConnection(error.isEmpty ? "团队连接已断开。" : error, retry: self.local?.resume == true)
+        }
+        link.start()
+        timeout = Task { [weak self, weak link] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                guard let self, let link, self.channel === link else { return }
+                let limit: TimeInterval = self.connected ? 55 : (self.joinCode.isEmpty ? 20 : 130)
+                if Date().timeIntervalSince(self.lastSignal) > limit {
+                    self.abortConnection("团队连接超时。", retry: self.local?.resume == true)
+                    return
+                }
+            }
+        }
+    }
+
+    func abortConnection(_ message: String, retry shouldRetry: Bool = false) {
+        resetNetwork()
+        status = "未连接"
+        issue = message
+        guard shouldRetry, let local, active, !local.identity.isHost else { return }
+        let expected = generation
+        status = "等待主机恢复"
+        // 先按 Bonjour 服务名查找主机的新地址，仍必须匹配最初固定的公钥和团队标识。
+        retry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(6)) } catch { return }
+            guard let self, self.generation == expected, !self.busy, let current = self.local else { return }
+            if self.lastAttemptWasDiscovery {
+                self.connectSaved(current)
+                return
+            }
+            let browser = LANDiscovery()
+            self.reconnectBrowser = browser
+            browser.onChange = { [weak self] items in
+                guard let self, self.generation == expected, !self.busy, !self.connected,
+                      let found = items.first(where: { $0.name == local.identity.name }) else { return }
+                self.reconnectBrowser?.stop()
+                self.reconnectBrowser = nil
+                self.connectSaved(local, service: found)
+            }
+            try? browser.start()
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard self.reconnectBrowser === browser, self.generation == expected, !self.busy, !self.connected else { return }
+            browser.stop()
+            self.reconnectBrowser = nil
+            self.connectSaved(local)
+        }
+    }
+
+    @discardableResult
+    func outbound(_ frame: TeamFrame) -> Bool {
+        guard connected else { return false }
+        if let hub { hub.local(frame); return true }
+        guard let channel, channel.transmit(frame) else { abortConnection("发送失败，团队连接已断开。", retry: true); return false }
+        return true
+    }
+}

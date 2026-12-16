@@ -1,0 +1,13 @@
+14:22:56 0.3.1 called bro_ask
+14:23:00 0.3.1 called bro_session
+14:23:09 0.3.1 read answer
+14:23:09 0.3.1 read thread
+14:23:20 0.3.1 read answer
+14:23:20 0.3.1 read thread
+14:23:21 0.3.1 mounted thread fullscreen
+14:23:21 0.3.1 mounted answer inline
+14:23:35 0.3.1 read answer
+14:23:35 0.3.1 read thread
+14:24:09 0.3.1 read workspace
+14:24:09 0.3.1 called bro_workspace
+14:24:09 0.3.1 mounted workspace fullscreen

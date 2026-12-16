@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>布洛</string>
+  <key>CFBundleDisplayName</key>
+  <string>布洛</string>
+  <key>CFBundleIdentifier</key>
+  <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+  <key>CFBundleVersion</key>
+  <string>7</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.5.1</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>布洛在同一局域网内发现或发布团队服务，验证邀请后传递获准的咨询与答复。</string>
+  <key>NSBonjourServices</key>
+  <array><string>_bro-team._tcp</string></array>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>zh_CN</string>
+  <key>CFBundleLocalizations</key>
+  <array><string>zh-Hans</string></array>
+  <key>CFBundleExecutable</key>
+  <string>Bro</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.0</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>com.tongzhuo.workspace.navigation</string>
+      <key>CFBundleURLSchemes</key>
+      <array><string>bro</string><string>tongzhuo</string></array>
+    </dict>
+  </array>
+</dict>
+</plist>
