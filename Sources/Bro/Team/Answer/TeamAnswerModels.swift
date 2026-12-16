@@ -195,6 +195,11 @@ struct TeamIncomingRecord: Identifiable, Codable, Hashable {
     var speakerRevision: Int?
     var sharedIDs: [String]?
     var scope: ProjectPolicy.Scope?
+    var handling: String?
+    var scopeLabel: String? {
+        guard let handling else { return scope?.title }
+        return [scope?.title, handling].compactMap { $0 }.joined(separator: " · ")
+    }
     var catalogTitles: [String]?
     var catalogIDs: [String]?
     var draft = ""

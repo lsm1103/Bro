@@ -137,7 +137,7 @@ struct TeamConsultationSheet: View {
     private func evidence(_ record: TeamIncomingRecord) -> some View {
         Divider()
         Text("读取记录").fontWeight(.semibold)
-        if let scope = record.scope { Text("范围判断 · \(scope.title)").teamCaption() }
+        if let label = record.scopeLabel { Text("范围判断 · \(label)").teamCaption() }
         if let titles = record.catalogTitles, !titles.isEmpty {
             DisclosureGroup("模型可见的目录标题 · \(titles.count)") {
                 TeamTextBlock(text: titles.joined(separator: "\n")).padding(.top, 7)

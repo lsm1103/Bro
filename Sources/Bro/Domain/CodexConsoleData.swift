@@ -118,7 +118,7 @@ extension CodexService {
             return ["question": item.question, "answer": item.answer, "draft": item.draft, "note": item.detail,
                     "pending": item.canReview, "source": item.sourceTitle, "material": item.sourceText,
                     "usedModel": !item.sentText.isEmpty, "method": item.method, "expiry": item.expiresAt.timeIntervalSince1970,
-                    "scope": item.scope?.title ?? "", "catalog": item.catalogTitles ?? [],
+                    "scope": item.scopeLabel ?? "", "catalog": item.catalogTitles ?? [],
                     "project": item.project, "status": item.status, "person": item.requesterName]
         case "out":
             guard let r = model.records.first(where: { $0.id == key }) else { throw staleConsole }

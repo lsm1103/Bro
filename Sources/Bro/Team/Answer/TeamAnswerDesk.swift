@@ -394,7 +394,7 @@ final class TeamAnswerDesk: ObservableObject {
                 finish(id, .stopped, detail: "当前范围不允许自动发送。")
                 return false
             }
-            let label = automatic ? (item.sourceText.isEmpty ? "项目 AI · 工作建议" : "项目 AI · 已共享知识") :
+            let label = automatic ? (item.handling.map { "项目 AI · " + $0 } ?? (item.sourceText.isEmpty ? "项目 AI · 工作建议" : "项目 AI · 已共享知识")) :
                 (item.draft.isEmpty ? "本人回复" : "本人已确认")
             return finish(id, .sent, detail: label, answer: text)
         }
@@ -624,6 +624,33 @@ extension TeamAnswerDesk {
         }
     }
 
+    // 无可靠结论时只允许本机固定文案。既不转发模型的原始输出，也不使用问题或资料片段。
+    private enum Notice {
+        case clarify, unavailable
+        var text: String {
+            switch self {
+            case .clarify: return "我还没弄清你想确认的具体内容。能补充一下是项目里的哪个功能、遇到了什么情况吗？"
+            case .unavailable: return "抱歉，我暂时无法核实这条问题。请稍后再试，或换个说法告诉我你想确认哪一点。"
+            }
+        }
+    }
+
+    private func notifyRequester(_ id: String, _ notice: Notice, reason: String) {
+        guard var item = checked(id), let policy = item.projectPolicy, item.state == .drafting,
+              item.scope == nil || item.scope == .project || item.scope == .unsure else {
+            finish(id, .stopped, detail: "条件已变化，未发送答复。")
+            return
+        }
+        item.handling = reason
+        guard save(item) else { return }
+        switch policy.work {
+        case .automatic:
+            finish(id, .sent, detail: notice == .clarify ? "布洛 · 请补充信息" : "布洛 · 暂时无法核实", answer: notice.text)
+        case .review: hold(id, reason: reason + "，请确认后发送。", draft: notice.text)
+        case .manual: hold(id, reason: "由本人直接回复。")
+        }
+    }
+
     private func answerProject(_ id: String, agent: AgentProfile, policy: ProjectPolicy) async {
         guard let model = owner, var record = checked(id) else {
             finish(id, .stopped, detail: "团队条件已变化。")
@@ -646,7 +673,8 @@ extension TeamAnswerDesk {
                     catalog.first(where: { $0.id == key })?.excerpt
                 }
                 let prompt = try policy.instructions(project: record.project, role: identity, question: record.question,
-                                                     titles: titles, material: sources)
+                                                     titles: titles, material: sources, assistant: model.team.broName,
+                                                     requester: record.requesterName)
                 record.state = .drafting
                 record.detail = step == 0 ? "正在判断工作范围" : "正在根据已共享知识回答"
                 record.sentText += (step == 0 ? "" : "\n\n") + prompt
@@ -666,11 +694,18 @@ extension TeamAnswerDesk {
                 let decision = try ProjectPolicy.Decision.decode(result, catalogSize: titles.count)
                 record.scope = decision.scope
                 guard save(record) else { return }
-                guard decision.scope == .project else {
+                if decision.scope == .unsure {
+                    notifyRequester(id, .clarify, reason: "需补充项目背景")
+                    return
+                }
+                if let boundary = policy.fallback(decision.scope) {
                     let label = decision.scope.title
-                    if policy.fallback(decision.scope) == .deny {
+                    if boundary == .deny {
                         finish(id, .denied, detail: label + "，已按你的范围拒绝。")
-                    } else { hold(id, reason: label + "，不会自动答复。请本人决定。") }
+                    } else {
+                        hold(id, reason: label + "，你已设置仅由本人处理。",
+                             draft: "这部分超出了当前项目的共享范围。可以只说明需要解决的项目问题吗？")
+                    }
                     return
                 }
                 if step == 0, !decision.use.isEmpty {
@@ -684,9 +719,25 @@ extension TeamAnswerDesk {
                     guard save(record) else { return }
                     continue
                 }
-                let text = decision.answer.trimmed
+                var text = decision.answer.trimmed
+                switch decision.action ?? .answer {
+                case .capabilities:
+                    record.handling = "助手能力说明"
+                    text = policy.capabilities(project: record.project, name: model.team.broName,
+                                               hasMaterial: !filteredCatalog(record).isEmpty)
+                case .partial: record.handling = "部分已核实"
+                case .clarify: record.handling = "需要补充信息"
+                case .decision:
+                    record.handling = "需要本人决定"
+                    guard save(record) else { return }
+                    hold(id, reason: "涉及本人决定或承诺，请核对后发送。",
+                         draft: text.isEmpty ? "这件事需要我确认具体条件后再答复。" : text)
+                    return
+                case .answer: break
+                }
+                guard save(record) else { return }
                 guard !text.isEmpty else {
-                    hold(id, reason: "缺少可以核实的依据，请本人决定。")
+                    notifyRequester(id, .clarify, reason: "依据不足，需补充信息")
                     return
                 }
                 if policy.work == .review {
@@ -711,8 +762,7 @@ extension TeamAnswerDesk {
             } else {
                 reason = "模型没有给出可靠的范围判断。"
             }
-            hold(id, reason: reason + "未自动发送，请直接回复或拒绝。")
+            notifyRequester(id, .unavailable, reason: reason)
         }
     }
 }
-
