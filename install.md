@@ -21,7 +21,7 @@
 ```powershell
 $broHost = 'codex'
 $ErrorActionPreference = 'Stop'
-$nodeExe = (Get-Command node.exe -CommandType Application).Source
+$nodeExe = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
 & $nodeExe -e "process.exit(Number(process.versions.node.split('.')[0]) >= 22 ? 0 : 1)"
 if ($LASTEXITCODE -ne 0) { throw '需要 Node.js 22 或更新版本。' }
 $uri = 'https://raw.githubusercontent.com/lsm1103/Bro/03d42f4abcd099bbf3b2357d05944ba06ae9e60b/Standalone/dist/bro.cjs'
