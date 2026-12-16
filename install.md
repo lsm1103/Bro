@@ -2,6 +2,53 @@
 
 <!-- bro-update-v1 version=0.8.1 sha256=1a7ef68445ca2483847b22d330babc602f9895c56d3ee702304ae19fe8fc64e1 ed25519=OEqhMttCxfjE7gtcXavI6AQTQZYgaHtgYPGqk/mpWRMegs8NvHNiZ09MSIS1SmUtUWQybE0NJf6/GfSlD8YCDw== -->
 
+**先按操作系统选择安装方式。Windows 只执行下面的独立插件步骤，完成后停止。Mac 老用户请跳到「Mac 客户端与配套插件」，沿用原工作区。**
+
+## Windows 独立插件
+
+把这句话发给 Windows 上的 Codex 即可。
+
+> 请阅读 https://raw.githubusercontent.com/lsm1103/Bro/main/install.md ，按 Windows 独立插件步骤为当前 Codex 安装或升级布洛，校验下载并验证安装。保留现有数据，授权、核对号码和邀请由我操作。
+
+插件直接使用本机的 Node.js 22 或以上和支持本地插件的 Codex。无需 Mac、Python、编译工具、管理员权限或手动解压。默认只装当前宿主，工作区在当前账户的 `%LOCALAPPDATA%\Bro\Standalone`。本机插件加载时会启动一个后台进程，关闭聊天后仍可接收提问。默认不写登录启动项。网络和模型登录由本人确认。
+
+### 给负责安装的助手
+
+确认用户要求安装后，在 Windows 本机使用 PowerShell。保留系统的网络及安全设置。先确认当前宿主的命令行可用。若 Codex 自带的命令行不在 PATH 中，可以把核实过的完整路径临时设为 `$env:BRO_CODEX_CLI`。宿主启动插件时也必须能找到 `node`。缺少必要条件时说明缺哪一项，不要静默安装其他运行时。
+
+默认选 `codex`。只有用户请求其他宿主时才将第一行改成 `claude` 或 `antigravity`。Claude Code 需要 npm 下载锁定版本的适配器，Antigravity 使用现有的 `agy acp`。这些宿主用 `bro_open` 打开本机管理页。
+
+```powershell
+$broHost = 'codex'
+$ErrorActionPreference = 'Stop'
+$nodeExe = (Get-Command node.exe -CommandType Application).Source
+& $nodeExe -e "process.exit(Number(process.versions.node.split('.')[0]) >= 22 ? 0 : 1)"
+if ($LASTEXITCODE -ne 0) { throw '需要 Node.js 22 或更新版本。' }
+$uri = 'https://raw.githubusercontent.com/lsm1103/Bro/03d42f4abcd099bbf3b2357d05944ba06ae9e60b/Standalone/dist/bro.cjs'
+$sha = '5b7c396defed5a7533187adff8e29cc82ac08e8f8b699302076e1474ff72c511'
+$file = Join-Path ([IO.Path]::GetTempPath()) ("bro-" + [guid]::NewGuid() + ".cjs")
+try {
+    Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $file
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -ne $sha) { throw '布洛校验失败，已停止。' }
+    & $nodeExe $file install $broHost
+    if ($LASTEXITCODE -ne 0) { throw '安装未成功，请检查上方提示。' }
+    & $nodeExe $file status
+    if ($LASTEXITCODE -ne 0) { throw '独立后台检查失败。' }
+} finally {
+    if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
+}
+```
+
+安装器会检查适配器协议、宿主启用状态和实际缓存文件。确认后台输出版本和进程号。若有同名的其他市场或 Mac 配套插件，保留原配置。校验失败时不要执行文件。安装完成后请用户在 Codex 左栏打开「布洛」并点击「连接我的工作区」，首次加载可能需要新会话或重新打开宿主。不要代替用户授权或联系真实同事做测试。
+
+设置名片后，两人都在同一局域网，其中一人开启「允许附近的人发现我」。双方核对六位号码并确认后可互邀项目。个人资料和知识默认不共享。自动回答需要对应宿主已登录，可能消耗模型额度。可在项目中选择「我确认后发」或「我来回复」。
+
+升级时等当前咨询结束，重新按主分支的这份说明安装即可。独立版不读取 Mac 客户端的数据，没有原生客户端的自动更新功能。[独立版运行及验证说明](https://github.com/lsm1103/Bro/blob/main/Standalone/README.md)
+
+**Windows 到此结束。下文只适用于 Mac 客户端。**
+
+## Mac 客户端与配套插件
+
 复制下面一句话到你正在使用的 Codex、Claude Code 或 Antigravity。
 
 > 请阅读 https://raw.githubusercontent.com/lsm1103/Bro/v0.8.1/install.md ，按文档在这台 Mac 上安装或升级布洛和当前应用的插件，校验安装包，保留原有数据，完成后打开布洛。授权、绑定和邀请由我确认。
@@ -71,7 +118,7 @@ PY
 3. 在「我的项目」中打开或新建一个项目，选择「邀请成员」。收到邀请的人点「接受邀请」后才加入。加入项目后，能在局域网内直接连通的两位成员就能互问项目问题。无需互加联系人，创建者合盖也不影响其他成员。
 4. 在原来的会话中说「用布洛看看谁在线」，再说「用布洛问小林，读书日项目的海报什么时候交？」。个人资料默认不公开，按需要单项开放。共享文档要自己选择原文和范围。问答可能使用各自配置的模型服务并产生用量。
 
-## 以后怎样更新
+## Mac 客户端以后怎样更新
 
 0.8.0 起自动更新默认打开。布洛运行时约每 6 小时检查一次[主分支的安装说明](https://raw.githubusercontent.com/lsm1103/Bro/main/install.md)，只识别签名的版本声明。较新版本通过签名和安装包校验后，在空闲时自动切换客户端及已启用的 Codex 插件。可从「我的布洛」或 Codex 的「设置 → 版本更新」关闭、手动检查。Claude Code、Antigravity 插件需按新版文档单独更新。
 

@@ -23,6 +23,23 @@ jobs:
       - name: 用仓库里的成品验证安装、升级和实际加载
         run: node test/install.js
       - run: npm test
+      - name: 在空白账户目录执行安装文档的 Windows 下载和校验步骤
+        if: runner.os == 'Windows' && github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $env:CODEX_HOME = Join-Path $env:RUNNER_TEMP '临时 Codex'
+          $env:BRO_HOME = Join-Path $env:RUNNER_TEMP '文档安装'
+          New-Item -ItemType Directory -Path $env:CODEX_HOME | Out-Null
+          $document = Get-Content -LiteralPath ../install.md -Raw -Encoding utf8
+          $block = [regex]::Match($document, '(?s)```powershell\s+(.*?)```')
+          if (-not $block.Success) { throw '没有找到安装命令' }
+          try {
+            & ([scriptblock]::Create($block.Groups[1].Value))
+            $file = Get-ChildItem -LiteralPath $env:BRO_HOME -Filter bro.cjs -Recurse | Select-Object -First 1
+            if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash ./dist/bro.cjs).Hash) { throw '安装文档指向其他成品' }
+          } finally {
+            node dist/bro.cjs stop
+          }
       - run: npm run build
       - name: 从源码构建后再验一次
         run: npm test

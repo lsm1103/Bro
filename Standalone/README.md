@@ -1,0 +1,43 @@
+# 布洛独立插件
+
+Windows 用户只需把 [安装说明](https://raw.githubusercontent.com/lsm1103/Bro/main/install.md) 交给当前宿主。Codex 版使用已有的 Node.js 22+ 和 Codex，成品包含管理页、工具、局域网服务及 Codex 的 ACP 适配器脚本。无需安装 npm 依赖。Claude Code 另用 npm 安装它自己的适配器，Antigravity 需要本机 agy。
+
+## 设计与交付顺序
+
+| 阶段 | 代码与验收 |
+| --- | --- |
+| 合并基线 | 保留 0.8.1 成员直连和点名异步回执，重试沿用同一会话和轮次 |
+| 设备与网络 | `identity.js` 管理设备签名和加密，`ledger.js` 校验项目名单、邀请和撤销，`peers.js` 通过局域网发现和 TLS 直连。与 Swift 进程互相创建项目、加密问答，创建者离线后成员仍可直连 |
+| 工作区 | `store.js` 原子写入本机状态和 Markdown，`workspace.js` 处理管理操作，`service.js` 管理会话、知识摘录、权限、待确认答复和记录。受限模型协议在 `acp.js` |
+| 宿主接入 | `build.js` 复用仓库内的管理页、卡片、技能和图标。工具契约在 `contract.json`。Codex 通过 MCP 使用内嵌页，其他宿主由本人使用本机浏览器管理。提供给模型的分栏地址仅限只读 |
+| 分发 | `dist/bro.cjs` 同时是安装器和插件入口。`installer.js` 注册本地市场并逐文件检查缓存。安装文档固定提交和 SHA-256，Windows 测试用真实 Codex 连续安装两次并读取工具、页面和技能 |
+
+## 运行边界
+
+- Codex、Claude Code 和 Antigravity 共用当前系统账户的一个独立工作区，分别授权。每个聊天进程通过仅监听回环地址、需要令牌的接口连接同一后台。关闭聊天不会停止收件。默认不注册系统登录启动项，重新登录后加载插件即可启动。只要选定的宿主能被调用，原 Mac 应用无需运行。
+- Windows 数据在 `%LOCALAPPDATA%\Bro\Standalone`，Mac 在 `~/Library/Application Support/Bro/Standalone`。身份密钥、联系人、授权、审计和资料依靠系统账户权限保护，不额外加密。请勿公开目录内容。原 Mac 客户端的身份和数据保留在原处，不自动迁移，已有同名配套插件时安装器会停止。两台独立设备仍须由本人绑定。
+- 发现依赖本地网络的组播和 IPv4 互访。若系统询问，请本人核对网络及应用。不同子网、企业网络隔离和防火墙可能阻止发现。不要关闭安全防护。成员离线时不会收到撤销事件，重新同步后才生效。
+- 自动答复使用接收方选择的已登录模型。测试连接只核验 ACP 初始化。发送真实模型请求可能产生费用。人工答复需要在「读取记录」中及时确认。个人字段默认关闭，项目资料只有在本人选择摘录后才可使用。修改文件后先重新索引，再重新授权。此处的重新索引只更新由本插件管理的文档。
+- 需要暂时离线时，在设置里断开局域网连接。更新时重新执行安装说明。移除插件请使用宿主的插件管理，先断开网络，再用同一份已校验文件运行 `node bro.cjs stop`。这些操作保留个人工作区。
+
+## 开发验证
+
+下面的命令在仓库根目录执行。构建和测试才需要 npm。开发环境的 Codex 必须支持本地插件。
+
+```bash
+cd Standalone
+npm ci
+npm run build
+npm test
+node test/install.js
+# 仅在允许短暂发布虚构身份的局域网运行
+node test/discovery.js
+cd ..
+# 以下是 Mac 客户端和跨语言验证
+BRO_STANDALONE_NODE="$(command -v node)" BRO_TEST_BONJOUR=1 swift test -j 3
+/usr/bin/python3 -I -B -m unittest discover -s Tests/CodexPlugin
+/usr/bin/python3 -I -B Scripts/check-codex-plugin.py
+/usr/bin/python3 -I -B Tests/Updates/verify-update.py --codex
+```
+
+发布时先提交并推送源码与成品，再用该次提交的完整哈希和成品的 SHA-256 更新根目录 `install.md`。不要修改 Mac 签名声明和已发布的版本标签。最后从固定网址下载，核对字节并在空白配置中安装。
