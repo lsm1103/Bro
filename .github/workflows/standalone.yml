@@ -1,5 +1,16 @@
 name: 独立插件
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: macOS 测试机
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
+        default: macos-15
 permissions:
   contents: read
 jobs:
@@ -7,7 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15]
+        os:
+          - windows-latest
+          - ${{ inputs.macos || 'macos-15-intel' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
