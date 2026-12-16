@@ -87,18 +87,19 @@ def tool(name, title, description, schema, view=None, entry=None, private=False,
 SESSION = string("仅复用当前对话中布洛返回的会话标识，不要猜测。")
 TURN = string("本次提问返回的轮次标识。")
 WORKSPACE = choices("demo", "personal")
-PAGE = choices("chat", "agents", "team", "knowledge", "grants", "audit")
+PAGE = choices("chat", "agents", "team", "projects", "knowledge", "grants", "audit")
 BASE = {"workspace": WORKSPACE, "session": SESSION}
 FOLLOW = dict(BASE, turn=TURN)
-QUESTION = obj({"id": string("所选项目中已启用的角色编号", 160), "question": string("单独发给这位角色的子问题", 2000)}, "id", "question")
-ASK = dict(BASE, project=string("布洛中已有的项目名称"), mode=choices("direct", "auto", "discuss"),
+QUESTION = obj({"id": string("当前目录中对应同事的编号", 160), "question": string("可单独发给这位同事的子问题", 2000)}, "id", "question")
+ASK = dict(BASE, project=string("共同的项目名。直问绑定联系人时可省略。"), mode=choices("direct", "auto", "discuss"),
            requestId=string("本轮独立编号，同次重试必须复用", 80),
            questions={"type": "array", "minItems": 1, "maxItems": 3, "items": QUESTION})
 LINK = obj({"from": string("来源角色编号"), "to": string("接收角色编号"), "quote": string("原答复的连续片段", 240)},
            "from", "to", "quote")
 CONTROL_FIELDS = {k: {"type": "string", "maxLength": n, "minLength":0} for k, n in {
     "id":200,"name":96,"display":96,"address":280,"kind":36,"version":128,"code":6,"previous":64,
-    "broName":96,"visibility":16,"members":600,"revision":40,"groupID":40,
+    "broName":96,"visibility":16,"members":12000,"revision":40,"groupID":40,
+    "audience":16,"visible":5,"value":4000,
     "project":160,"confirmation":96,"confirmed":5,"enabled":5,"primary":5,"title":180,
     "excerpt":12000,"member":100,"answer":2000,"summary":240,"body":12000,"provider":40,
     "skills":600,"soul":5000,"work":16,"other":16,"files":16,"personal":16,"purpose":600}.items()}
@@ -118,13 +119,14 @@ TOOLS = [
     tool("bro_inspect", "布洛页面详情", "仅供用户在布洛管理页查看资料和记录。", control_schema("state","detail"), private=True),
     tool("bro_manage", "管理我的布洛", "仅由用户在布洛管理页点击操作。", control_schema(
         "connect","disconnect","project","saveNote","deleteNote","agent","index","create","discover","join",
+        "profile","personal","bind","confirm","refuse","unbind","invite","accept","decline","withdraw","removeMember","update",
         "applyNearby","confirmNearby","visibility","broName","projectMembers","stopProject","leaveProject",
         "cancelJoin","copyInvite","cancelInvite","decide","remove","leave","network","pause","auto","publish",
         "share","policy","revokeShare","revokeRule","revokeLocal","reply","reject"), private=True, reads=False),
-    tool("bro_status", "布洛工作伙伴", "查看已加入团队、所属项目、成员在线情况与可用角色。直接问同事本人时选 contact=true，无需预先发布角色。远端仅限所属项目。",
+    tool("bro_status", "布洛工作伙伴", "查看我的布洛、联系人和共同项目。每人一个入口。direct 为真时可直问联系人，canAskIn 为当前可提问的共同项目，autoProjects 为允许自主咨询的项目。",
          obj({"workspace": WORKSPACE})),
-    tool("bro_ask", "向布洛提问", "当前 Codex 主持。只发送离散子问题。direct 本轮明确点名一人，auto 各自咨询，discuss 明确邀请两三人同题。远端仅在所属项目，向已点名或允许自动咨询的角色发送必要文字。演示指定 demo。",
-         obj(ASK, "workspace", "project", "mode", "requestId", "questions"), "answer", reads=False),
+    tool("bro_ask", "向布洛提问", "当前对话主持，只发必要的子问题。direct 本轮明确点名一人。联系人直问可省略项目，未绑定成员只问共同项目。auto 限允许自主咨询的项目。discuss 明确邀请两三人同题。每轮独立选择项目。",
+         obj(ASK, "workspace", "mode", "requestId", "questions"), "answer", reads=False),
     tool("bro_relay", "定向核对", "只在当前自主咨询中转述可转述的原话，每个收件人最多一次。",
          obj(dict(FOLLOW, links={"type": "array", "minItems": 1, "maxItems": 2, "items": LINK}),
              "workspace", "session", "turn", "links"), "answer", reads=False),
@@ -135,7 +137,7 @@ TOOLS = [
          obj(BASE, "workspace", "session"), "thread"),
     tool("bro_panel", "打开布洛分栏", "用户要看右侧分栏且没有宿主原生入口时，取得仅限本机的临时地址。仅用 open_in_codex 的右侧浏览器展示，不转发链接。",
          obj(dict(BASE, view=choices("thread", "workspace")), "workspace", "view")),
-    tool("bro_open", "在布洛中打开", "用户要打开本机布洛时，前往工作区、会话、角色、团队、知识库、共享授权或读取记录。仅导航。",
+    tool("bro_open", "在布洛中打开", "打开本机布洛。可前往会话、我的布洛、联系人、项目、知识库、共享授权或读取记录。仅导航。",
          obj(dict(BASE, page=PAGE), "page"), reads=False),
 ]
 if HOST != "codex":
@@ -200,7 +202,8 @@ def bridge(data, pending=None):
                         raise Problem("请求已取消。")
                     PENDING[pending] = sock
             sock.connect(str(BRIDGE))
-            sock.sendall(json.dumps(data, ensure_ascii=False).encode() + b"\n")
+            payload = dict(data, consoleVersion=8) if data.get("action") in ("control", "workspace") else data
+            sock.sendall(json.dumps(payload, ensure_ascii=False).encode() + b"\n")
             with sock.makefile("rb") as stream:
                 raw = stream.readline(LIMIT + 1)
             if not raw or len(raw) > LIMIT:
@@ -239,7 +242,7 @@ def fallback(view, payload):
     initial = bridge(query)
     if view == "thread":
         if not initial.get("session"):
-            raise Problem("当前会话还没有布洛记录。请先在本对话里问一位角色。")
+            raise Problem("当前会话还没有布洛记录。请先在本对话里问一位同事。")
         query["session"] = initial["session"]
 
     def read(page):

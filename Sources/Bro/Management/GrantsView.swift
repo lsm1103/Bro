@@ -48,7 +48,8 @@ struct GrantsView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Image(systemName: history ? "clock.arrow.circlepath" : "checkmark.shield")
                     Text(history ? "这里保留每次授权与撤销时的内容。"
-                         : "三级共享 · 只在指定项目中，原问题和发给角色的问题都命中同一关键词时，才会按授权顺序附加资料。每次最多 5 段。")
+                         : model.isDemo ? "离线演示中的本机授权按项目和关键词匹配。每次最多附加 5 段。"
+                         : "这里保留旧版的本机授权。新的项目知识可前往「项目授权」设置。")
                         .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.system(size: 12.5)).foregroundStyle(DeskPalette.soft)
@@ -68,7 +69,7 @@ struct GrantsView: View {
                     ContentUnavailableView {
                         Label(history ? "还没有授权变更" : "没有生效的授权", systemImage: "lock.shield")
                     } description: {
-                        Text("新建授权时，你可以指定角色、项目、关键词和允许发送的内容。")
+                        Text(model.isDemo ? "你可以用演示角色试用本机授权。" : "旧版本机授权可在这里查看和撤销。新的知识共享请前往「项目授权」。")
                     }
                     .frame(maxWidth: .infinity, minHeight: 300)
                 }
@@ -208,7 +209,7 @@ struct GrantEditor: View {
     }
 
     private var issue: String? {
-        if model.agent(recipientID)?.enabled != true { return "选择接收资料的角色。" }
+        if model.agent(recipientID)?.enabled != true { return "选择接收资料的人。" }
         if topics.isEmpty { return "填写至少一个关键词。" }
         if selected.isEmpty { return "勾选可以共享的消息或文档。" }
         if summarized {
@@ -262,9 +263,9 @@ struct GrantEditor: View {
                     ForEach(model.projects, id: \.self) { Text($0).tag($0) }
                 }
                 .labelsHidden().frame(width: 164, alignment: .leading)
-                Text("接收角色")
-                Picker("接收角色", selection: $recipientID) {
-                    Text("请选择角色").tag("")
+                Text("接收人")
+                Picker("接收人", selection: $recipientID) {
+                    Text("请选择接收人").tag("")
                     ForEach(model.agents.filter(\.enabled)) { role in
                         Text("\(role.label) · \(role.provider.displayName)").tag(role.id)
                     }
@@ -276,7 +277,7 @@ struct GrantEditor: View {
                 TextField("例如，交卷、重试、草稿", text: $keywords)
                     .textFieldStyle(.roundedBorder)
             }
-            Text("原问题与发给角色的问题须同时包含同一个关键词。用顿号或逗号分隔多个词。")
+            Text("原问题与发给接收人的问题须同时包含同一个关键词。用顿号或逗号分隔多个词。")
                 .font(.system(size: 12)).foregroundStyle(DeskPalette.dim)
         }
     }
@@ -404,8 +405,8 @@ struct GrantEditor: View {
     private func reviewNotice(_ role: AgentProfile) -> String {
         if model.isDemo { return "这是离线演示，资料不会发送到外部。" }
         let context = role.id == model.primary.id
-            ? "主 Agent 还可使用本会话最近六轮已完成的问答。"
-            : "参与咨询和讨论时，该角色的答复会交给主 Agent 汇总。"
+            ? "我的布洛还可使用本会话最近六轮已完成的问答。"
+            : "参与咨询和讨论时，对方的答复会交给我的布洛汇总。"
         return context + "适配器可能将资料发送给模型服务商。撤销可阻止后续使用，已发出的内容无法收回。"
     }
 

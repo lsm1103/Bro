@@ -58,6 +58,10 @@ final class WorkspaceModel: ObservableObject {
     private var notificationTask: Task<Void, Never>?
     var store: LocalStore
     let team = TeamCoordinator()
+    let bro = BroDirectory()
+    let updates = BroUpdates()
+    let usesBro: Bool
+    let loopbackPeers: Bool
     @Published var memberProject: String?
     @Published var memberEditor: MemberEditorRequest?
     let root: URL
@@ -67,7 +71,10 @@ final class WorkspaceModel: ObservableObject {
         ACPClient.stream(prompt: $0, configuration: $1, timeout: $1.restrictedTeamTurn == true ? 48 : 180)
     }
 
-    init(root: URL, demo: Bool, rememberChoice: Bool = false, initialProvider: ACPProvider? = nil) throws {
+    init(root: URL, demo: Bool, rememberChoice: Bool = false, initialProvider: ACPProvider? = nil,
+         usesBro: Bool = false, loopbackPeers: Bool = false) throws {
+        self.usesBro = usesBro
+        self.loopbackPeers = loopbackPeers
         self.root = root
         self.rememberChoice = rememberChoice
         let store = try LocalStore(directory: root.appendingPathComponent(demo ? "Examples" : "Workspace", isDirectory: true))
@@ -78,6 +85,7 @@ final class WorkspaceModel: ObservableObject {
         try loadData(from: store, settings: prefs)
         self.codexEnabled = demo || prefs.codexManagement == true
         team.bind(self)
+        if usesBro { bro.bind(self, loopback: loopbackPeers) }
     }
 
     private func loadData(from db: LocalStore, settings: Preferences) throws {
@@ -135,11 +143,17 @@ final class WorkspaceModel: ObservableObject {
     }
     var messages: [ChatMessage] { histories[prefs.currentID] ?? [] }
     var availableAgents: [AgentProfile] {
-        agents.filter(\.enabled) + team.directoryProfiles(for: session.project).filter(\.enabled)
+        if bro.enabled { return [primary] + bro.roles(in: session.project).filter(\.enabled) }
+        return agents.filter(\.enabled) + team.directoryProfiles(for: session.project).filter(\.enabled)
     }
     var primary: AgentProfile { agent(prefs.primaryID) ?? .create(for: FirstRun.owner, provider: .codex, role: "工作助手") }
     var participants: [AgentProfile] { session.participantIDs.compactMap { agent($0) } }
-    var targets: [AgentProfile] { session.targetIDs.compactMap { agent($0) }.filter(\.enabled) }
+    var targets: [AgentProfile] {
+        var seen = Set<String>()
+        return session.targetIDs.compactMap { agent($0) }.filter {
+            $0.enabled && (!bro.enabled || $0.isRemote || $0.id == prefs.primaryID) && seen.insert($0.id).inserted
+        }
+    }
     var status: String { statuses[prefs.currentID] ?? "" }
     var isRunning: Bool { tasks[prefs.currentID] != nil }
     var inspectedTurn: String? { inspectedTurnID ?? messages.last?.turnID }
@@ -191,7 +205,7 @@ final class WorkspaceModel: ObservableObject {
     /// 由原生确认框或本机设置调用。模型工具不得自行把一次访问升级为管理权限。
     func rememberCodex(_ enabled: Bool) throws {
         guard !isDemo else { throw BroError.message("请先切换到个人工作区。") }
-        if enabled, team.local != nil, team.local?.projectPolicy == nil {
+        if enabled, !usesBro, team.local != nil, team.local?.projectPolicy == nil {
             try team.setPolicy(ProjectPolicy())
         }
         var next = prefs
@@ -226,7 +240,8 @@ final class WorkspaceModel: ObservableObject {
         return count > 0 ? "三级共享 · \(count) 段已授权" : "未授权额外资料"
     }
     var canSend: Bool {
-        guard projects.contains(session.project), !draft.trimmed.isEmpty, !isRunning else { return false }
+        guard projects.contains(session.project) || (bro.enabled && session.project.isEmpty),
+              !draft.trimmed.isEmpty, !isRunning else { return false }
         switch mode {
         case .auto, .solo: return true
         case .direct: return targets.count == 1
@@ -236,6 +251,7 @@ final class WorkspaceModel: ObservableObject {
 
     func agent(_ id: String?, project: String? = nil) -> AgentProfile? {
         guard let id else { return nil }
+        if bro.enabled && id.hasPrefix("lan.") { return bro.role(id, in: project ?? session.project) }
         if id.hasPrefix("lan.") { return team.directoryProfiles(for: project ?? session.project).first { $0.id == id } }
         return agents.first { $0.id == id }
     }
@@ -354,7 +370,7 @@ final class WorkspaceModel: ObservableObject {
 
     func newSession(project: String? = nil) {
         let name = project?.trimmed ?? session.project
-        guard !name.isEmpty || projects.isEmpty else { return }
+        guard !name.isEmpty || projects.isEmpty || bro.enabled else { return }
         if session.project == name && isPlaceholder(session) {
             memberProject = nil
             if session.mode != .auto || !session.targetIDs.isEmpty { mode = .auto }
@@ -364,6 +380,23 @@ final class WorkspaceModel: ObservableObject {
             return
         }
         activate(ChatSession(project: name, participantIDs: [primary.id]))
+    }
+
+    func startChat(with personID: String, project: String? = nil) {
+        let name = project ?? ""
+        guard bro.enabled, name.isEmpty || projects.contains(name),
+              let role = bro.roles(in: name).first(where: { $0.personID == "lan." + personID && $0.enabled }) else {
+            errorMessage = "对方已离线或不在这个项目中。"
+            return
+        }
+        newSession(project: name)
+        guard session.project == name, !isRunning, messages.isEmpty, draft.trimmed.isEmpty else { return }
+        updateSession(session.id) {
+            $0.mode = .direct
+            $0.targetIDs = [role.id]
+            $0.excludedIDs.removeAll { $0 == role.id }
+        }
+        page = .chat
     }
 
     func openSession(_ id: String) {
@@ -394,7 +427,7 @@ final class WorkspaceModel: ObservableObject {
 
     func setProject(_ name: String) {
         let name = name.trimmed
-        guard messages.isEmpty, !name.isEmpty, name != session.project else { return }
+        guard messages.isEmpty, (!name.isEmpty || bro.enabled), name != session.project else { return }
         var s = session
         s.project = name
         s.targetIDs.removeAll { $0.hasPrefix("lan.") }
@@ -414,12 +447,17 @@ final class WorkspaceModel: ObservableObject {
     func switchWorkspace() {
         guard tasks.isEmpty else { errorMessage = "请等待所有会话完成或先停止回复。"; return }
         let toDemo = !isDemo
+        if usesBro { bro.shutdown() }
         team.resetNetwork()
         guard perform({
             let db = try LocalStore(directory: root.appendingPathComponent(toDemo ? "Examples" : "Workspace", isDirectory: true))
             let settings = try FirstRun.prepare(db, demo: toDemo)
             try loadData(from: db, settings: settings)
-        }) else { team.bind(self); return }
+        }) else {
+            team.bind(self)
+            if usesBro { bro.bind(self, loopback: loopbackPeers) }
+            return
+        }
         statuses = [:]
         runGrants = [:]
         resetInspection()
@@ -429,6 +467,7 @@ final class WorkspaceModel: ObservableObject {
         memberProject = nil
         memberEditor = nil
         team.bind(self)
+        if usesBro { bro.bind(self, loopback: loopbackPeers) }
         allowCodex(toDemo || prefs.codexManagement == true)
         if rememberChoice { UserDefaults.standard.set(!toDemo, forKey: "usePersonalWorkspace") }
         panel = nil
@@ -452,8 +491,11 @@ final class WorkspaceModel: ObservableObject {
         if let saved = documents.first(where: { $0.sourceMessageID == message.id }) {
             panel = .note(saved)
         } else if let s = allSessions.first(where: { $0.id == message.sessionID }) {
-            panel = .note(KnowledgeDocument(title: s.title, body: message.text, project: s.project,
-                                            source: s.title, sourceSessionID: s.id, sourceMessageID: message.id))
+            let question = histories[s.id]?.first { $0.kind == .user && $0.turnID == message.turnID }
+            let name = question?.broProject ?? s.project
+            let title = name == s.project ? s.title : (question?.text.singleLine.shortened(36) ?? "布洛协作")
+            panel = .note(KnowledgeDocument(title: title, body: message.text, project: name,
+                                            source: title, sourceSessionID: s.id, sourceMessageID: message.id))
         }
     }
 

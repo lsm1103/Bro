@@ -3,10 +3,13 @@ import SwiftUI
 struct AuditView: View {
     @EnvironmentObject var model: WorkspaceModel
     @State private var query = ""
-    @State private var filter = ""
+    @State private var filter: String?
+    private var projectNames: [String] {
+        Set(model.projects + model.records.map(\.project)).subtracting([""]).sorted()
+    }
     private var records: [ReadRecord] {
         model.records.filter { record in
-            (filter.isEmpty || record.project == filter) &&
+            (filter == nil || record.project == filter) &&
             (query.trimmed.isEmpty || [record.recipient, record.question, record.sessionTitle, record.stage.rawValue,
                                        record.sources.map(\.title).joined(separator: " ")].contains { $0.localizedCaseInsensitiveContains(query.trimmed) })
         }
@@ -18,16 +21,17 @@ struct AuditView: View {
                 HStack(spacing: 12) {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass").foregroundStyle(DeskPalette.dim)
-                        TextField("搜索问题、角色或来源", text: $query).textFieldStyle(.plain)
+                        TextField("搜索问题、提问对象或来源", text: $query).textFieldStyle(.plain)
                         if !query.isEmpty { DeskIconButton(name: "xmark.circle.fill", hint: "清除搜索", size: 12, side: 15) { query = "" } }
                     }.padding(.horizontal, 11).frame(height: 34)
                         .background(DeskPalette.rail, in: RoundedRectangle(cornerRadius: 9))
                     Picker("项目", selection: $filter) {
-                        Text("全部项目").tag("")
-                        ForEach(model.projects, id: \.self) { Text($0).tag($0) }
+                        Text("全部范围").tag(String?.none)
+                        Text("直接对话").tag(String?.some(""))
+                        ForEach(projectNames, id: \.self) { Text($0).tag(String?.some($0)) }
                     }.labelsHidden().fixedSize()
                 }
-                Text("每次调用分别记录，可查看实际提供给角色的资料与完整请求。")
+                Text("每次调用分别记录，可查看实际提供给对方的资料与完整请求。")
                     .font(.system(size: 12)).foregroundStyle(DeskPalette.dim).padding(.top, 14).padding(.bottom, 12)
                 if records.isEmpty {
                     ContentUnavailableView("没有匹配的记录", systemImage: "clock.arrow.circlepath",
@@ -49,7 +53,7 @@ struct AuditView: View {
                                 Text(verbatim: record.question).font(.system(size: 13.5)).lineLimit(2)
                                     .foregroundStyle(DeskPalette.ink).multilineTextAlignment(.leading)
                                 HStack(spacing: 8) {
-                                    Text(record.project).lineLimit(1)
+                                    Text(record.project.isEmpty ? "直接对话" : record.project).lineLimit(1)
                                     Text("·")
                                     Text(record.sources.isEmpty ? "未附加资料" : "附加 \(record.sources.count) 段资料")
                                     Text("·")
@@ -98,6 +102,8 @@ struct ReadDetails: View {
                             Spacer()
                             Text(log.createdAt.formatted(date: .abbreviated, time: .standard)).font(.caption).foregroundStyle(.secondary)
                         }
+                        Label(log.project.isEmpty ? "直接对话" : log.project, systemImage: log.project.isEmpty ? "person" : "folder")
+                            .font(.callout).foregroundStyle(DeskPalette.soft)
                         block("本轮问题", log.question)
                         if log.audience != nil { block("答复范围", log.disclosureLabel) }
                         VStack(alignment: .leading, spacing: 10) {
@@ -137,7 +143,7 @@ struct ReadDetails: View {
                                 }
                             }
                         }
-                        if !log.answer.isEmpty { block([.plan, .coordinate].contains(log.stage) ? "主 Agent 的选择" : "收到的答复", log.answer) }
+                        if !log.answer.isEmpty { block([.plan, .coordinate].contains(log.stage) ? "我的布洛的选择" : "收到的答复", log.answer) }
                         if !log.events.isEmpty { block("处理记录", log.events.joined(separator: "\n")) }
                         DisclosureGroup("完整请求正文") {
                             Text(verbatim: log.sentText).font(.system(size: 12.5, design: .monospaced))

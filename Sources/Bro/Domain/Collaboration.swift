@@ -97,7 +97,8 @@ extension WorkspaceModel {
         let turnID = UUID().uuidString
         let candidates = availableAgents.filter {
             $0.id != host.id && !original.excludedIDs.contains($0.id) &&
-                (!$0.isRemote || original.mode != .auto || (team.automaticallyConsults(original.project) && team.canConsultAutomatically($0, project: original.project)))
+                (!$0.isRemote || original.mode != .auto || (bro.enabled ? bro.canAuto($0, project: original.project) :
+                    (team.automaticallyConsults(original.project) && team.canConsultAutomatically($0, project: original.project))))
         }
         let needsHistory = original.mode != .direct || targets.first?.id == host.id
         let prior = needsHistory ? hostContext(for: original) : []
@@ -143,8 +144,11 @@ extension WorkspaceModel {
 
     private func hostContext(for s: ChatSession) -> [SourceExcerpt] {
         let inactive = Set(grants.filter { !$0.active }.map(\.id))
-        let blockedTurns = Set(records.filter {
+        var blockedTurns = Set(records.filter {
             $0.sessionID == s.id && !$0.dependentGrants.isDisjoint(with: inactive)
+        }.map(\.turnID))
+        blockedTurns.formUnion((histories[s.id] ?? []).filter {
+            $0.kind == .user && ($0.broProject ?? s.project) != s.project
         }.map(\.turnID))
         // 仅当前会话的可见问答。忽略隐藏咨询、草稿、中断、已撤销授权关联的轮次。
         let completed = Set((histories[s.id] ?? []).filter { $0.kind == .answer && !$0.interrupted && !$0.isStreaming }.map(\.turnID))
@@ -385,12 +389,12 @@ extension WorkspaceModel {
 
     // 团队请求独走网络通道。不得给远端角色套用本机的授权、上下文或 ACP 配置。
     private func askRemote(_ ctx: TurnContext, role: AgentProfile, question: String, stage: RunStage) async throws -> TurnReply {
-        guard !isDemo, [.direct, .consult, .discuss].contains(stage), team.project(ctx.session.project) != nil else {
-            throw BroError.message("团队角色仅能接收本项目的独立子问题。")
+        guard !isDemo, [.direct, .consult, .discuss].contains(stage), bro.enabled || team.project(ctx.session.project) != nil else {
+            throw BroError.message("对方仅能接收单独发给本人的问题。")
         }
         let sid = ctx.session.id
         var log = ReadRecord(sessionID: sid, sessionTitle: ctx.session.title, project: ctx.session.project,
-                             turnID: ctx.id, agentID: role.id, recipient: role.label, engine: "局域网团队",
+                             turnID: ctx.id, agentID: role.id, recipient: role.label, engine: "局域网 · 布洛",
                              stage: stage, question: question, sentText: question, sources: [], grantIDs: [])
         log.audience = .host
         try saveRecord(log)
@@ -404,7 +408,7 @@ extension WorkspaceModel {
             try Task.checkCancellation()
             let kind: MessageKind = stage == .direct ? .answer : .consultation
             var message = makeMessage(ctx, role: role, question: question, logID: log.id, kind: kind, text: result.text)
-            let source = result.source.isEmpty ? "团队回复" : result.source.singleLine
+            let source = result.source.isEmpty ? "布洛回复" : result.source.singleLine
             message.teamSource = source
             log.answer = result.text
             log.outcome = source

@@ -2,13 +2,14 @@ import Foundation
 import BroACP
 
 enum Page: String, CaseIterable {
-    case chat, agents, team, knowledge, grants, audit
+    case chat, agents, team, projects, knowledge, grants, audit
 
     var title: String {
         switch self {
         case .chat: "会话"
-        case .agents: "我的 Agent"
-        case .team: "团队成员"
+        case .agents: "我的布洛"
+        case .team: "联系人"
+        case .projects: "我的项目"
         case .knowledge: "知识库"
         case .grants: "共享授权"
         case .audit: "读取记录"
@@ -18,8 +19,9 @@ enum Page: String, CaseIterable {
     var icon: String {
         switch self {
         case .chat: "bubble.left.and.bubble.right"
-        case .agents: "cpu"
+        case .agents: "person.crop.circle"
         case .team: "person.2"
+        case .projects: "folder"
         case .knowledge: "book"
         case .grants: "checkmark.shield"
         case .audit: "clock.arrow.circlepath"
@@ -33,7 +35,7 @@ enum ChatMode: String, CaseIterable, Codable, Hashable {
     var title: String {
         switch self {
         case .auto: "自主咨询"
-        case .solo: "仅我的 Agent"
+        case .solo: "仅我的布洛"
         case .direct: "直接对话"
         case .discuss: "多方讨论"
         }
@@ -50,9 +52,9 @@ enum ChatMode: String, CaseIterable, Codable, Hashable {
 
     var detail: String {
         switch self {
-        case .auto: "由我的 Agent 判断是否需要咨询，以及找谁"
-        case .solo: "只让我的主 Agent 回答"
-        case .direct: "指定一个角色，由它直接回答"
+        case .auto: "由我的布洛 判断是否需要咨询，以及找谁"
+        case .solo: "只让我的布洛 回答"
+        case .direct: "点名一位联系人或项目成员，直接听取答复"
         case .discuss: "本轮发言互见，涉及授权的回复仅给主持人"
         }
     }
@@ -135,6 +137,8 @@ struct ChatMessage: Identifiable, Codable, Hashable {
     var interrupted = false
     var codexRequestID: String?
     var codexQuestions: [ConsultationRequest]?
+    // 仅提问行设置。旧数据沿用会话项目，空字符串表示直接询问已绑定的联系人。
+    var broProject: String?
     var teamSource: String?
 }
 
@@ -242,9 +246,9 @@ struct ReadRecord: Identifiable, Codable, Hashable {
         if finishedAt == nil { return "等待回复" }
         switch audience {
         case .participants: return "本轮参与者可见"
-        case .selected: return "主 Agent 可在本轮定向转述片段"
-        case .host: return grantIDs.isEmpty ? "仅回给主 Agent" : "使用了授权资料，仅回给主 Agent"
-        case nil: return "仅回给主 Agent"
+        case .selected: return "我的布洛 可在本轮定向转述片段"
+        case .host: return grantIDs.isEmpty ? "仅回给我的布洛" : "使用了授权资料，仅回给我的布洛"
+        case nil: return "仅回给我的布洛"
         }
     }
 }

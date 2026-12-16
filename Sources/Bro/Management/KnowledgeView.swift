@@ -5,7 +5,7 @@ import BroStorage
 struct KnowledgeView: View {
     @EnvironmentObject private var model: WorkspaceModel
     @State private var query = ""
-    @State private var project: String?
+    @Binding var project: String?
     @State private var hits: [KnowledgeDocument] = []
     @State private var searching = false
 
@@ -29,7 +29,7 @@ struct KnowledgeView: View {
                     Picker("筛选项目", selection: $project) {
                         Text("全部项目").tag(String?.none)
                         ForEach(projects, id: \.self) { name in
-                            Text(name.isEmpty ? "未分组" : name).tag(String?.some(name))
+                            Text(name.isEmpty ? "不指定项目" : name).tag(String?.some(name))
                         }
                     }
                     .labelsHidden().frame(width: 128)
@@ -148,7 +148,7 @@ private struct NoteLine: View {
                             .foregroundStyle(DeskPalette.soft)
                             .font(.system(size: 13)).lineSpacing(3).lineLimit(2)
                         HStack(spacing: 6) {
-                            Text(document.project.isEmpty ? "未分组" : document.project)
+                            Text(document.project.isEmpty ? "不指定项目" : document.project)
                             if !document.source.isEmpty {
                                 Text("·")
                                 Text(document.source.singleLine).truncationMode(.tail)
@@ -166,8 +166,8 @@ private struct NoteLine: View {
             .buttonStyle(DeskButtonStyle())
             .accessibilityHint("查看或编辑知识")
             HStack(spacing: 2) {
-                if !model.isDemo, let identity = model.team.identity(for: document.project) {
-                    TeamNoteButton(team: model.team, desk: model.team.desk, identity: identity, document: document)
+                if !model.isDemo, let project = model.bro.project(named: document.project) {
+                    TeamNoteButton(bro: model.bro, desk: model.team.desk, project: project, document: document)
                 }
                 if document.sourceSessionID != nil {
                     NoteOrigin(document: document, canNavigate: true)
@@ -185,21 +185,21 @@ private struct NoteLine: View {
 
 private struct TeamNoteButton: View {
     @EnvironmentObject private var model: WorkspaceModel
-    @ObservedObject var team: TeamCoordinator
+    @ObservedObject var bro: BroDirectory
     @ObservedObject var desk: TeamAnswerDesk
-    let identity: TeamIdentity
+    let project: BroProject
     let document: KnowledgeDocument
     @State private var presented = false
 
     var body: some View {
-        let grants = desk.shares.filter { $0.active && $0.teamID == identity.teamID && $0.documentID == document.id }
+        let grants = desk.shares.filter { $0.active && $0.teamID == project.authority && $0.documentID == document.id }
         if desk.canShare(document) {
             Button(grants.isEmpty ? "共享" : "管理共享") {
-                if grants.isEmpty { presented = true } else { model.page = .grants }
-            }.disabled(grants.isEmpty && (!team.connected || team.paused))
+                if grants.isEmpty { presented = true } else { model.memberProject = project.name; model.page = .grants }
+            }.disabled(grants.isEmpty && (!bro.ready || bro.paused || desk.issue != nil))
             .help(grants.isEmpty ? "选择原文和接收范围" : grants.map(\.audience).joined(separator: "、"))
             .sheet(isPresented: $presented) {
-                ProjectShareSheet(team: team, desk: desk, identity: identity, documentID: document.id)
+                ProjectShareSheet(bro: bro, desk: desk, project: project, documentID: document.id)
                     .environmentObject(model)
             }
         }
@@ -292,7 +292,7 @@ struct NoteEditor: View {
                     .textFieldStyle(.plain).font(.system(size: 16, weight: .medium))
                 Picker("所属项目", selection: $draft.project) {
                     ForEach(projects, id: \.self) { name in
-                        Text(name.isEmpty ? "未分组" : name).tag(name)
+                        Text(name.isEmpty ? "不指定项目" : name).tag(name)
                     }
                 }
                 .labelsHidden().frame(width: 142)

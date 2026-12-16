@@ -8,9 +8,8 @@ window.broConsole=(()=>{
     inbox:"M3 14 6 5h12l3 9v5H3zM3 14h5l1 2h6l1-2h5",
     edit:"M14 5l5 5M4 20l5-1L21 7l-4-4L5 15z",back:"m15 5-7 7 7 7"
   });
-  const labels={team:"团队成员",projects:"我的项目",agents:"我的 Agent",knowledge:"知识库",grants:"共享授权",audit:"读取记录",settings:"设置"};
+  const labels={agents:"我的布洛",team:"联系人",projects:"我的项目",knowledge:"知识库",grants:"共享授权",audit:"读取记录",settings:"设置"};
   let pageKey="team",filter="",group="all",project="",dialog=null,saving=false,connecting=false,activeContext="",timer,sequence=0;
-  let discoveryContext="";
   const text=(s,c="subtle")=>el("p",c,s);
   const muted=s=>text(s,"muted");
   const row=(...xs)=>el("div","row",...xs);
@@ -22,39 +21,9 @@ window.broConsole=(()=>{
   const strong=(title,fn,which=null)=>action(title,fn,which,"primary");
   const danger=(title,fn)=>action(title,fn,null,"danger");
   const asDate=t=>t?new Date(t*1000).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}):"";
-  const roleName=r=>r.contact?"项目问答":r.role;
-  let activeProject="";
-  const current=(name=activeProject)=>data?.projects?.find(p=>p.team&&p.name===name);
-  function team(){
-    const t=data?.team,p=current();
-    if(!t||!p?.memberIDs)return t;
-    const members=t.members.map(m=>{
-      const joined=p.memberIDs.includes(m.id);
-      const roles=joined?(m.projectRoles||m.roles).filter(r=>!r.projects||r.projects.includes(p.name))
-        .map(r=>({...r,automatic:r.automaticProjects?.includes(p.name)??r.automatic})):[];
-      return {...m,roles,joined};
-    });
-    return {...t,members,policy:p.policy,project:p.name,autoConsult:p.autoConsult};
-  }
-  const projectScope=()=>({project:team()?.project,revision:current()?.revision});
-  function switchProject(n,manage=false){
-    const t=team(), rows=data.projects.filter(x=>x.team);
-    if(!t.id)return;
-    if(!rows.length){
-      n.append(el("div","nudge",lead("尚未加入协作项目",t.admin?"在「我的项目」里勾选同事。":"请联系团队管理员。"),
-        action("我的项目",()=>choose("projects"))));
-      return;
-    }
-    const picker=select(rows.map(p=>[p.name,p.name]),t.project);
-    picker.setAttribute("aria-label","选择协作项目");
-    picker.onchange=()=>{activeProject=picker.value;project="";filter="";draw(data)};
-    const p=current();
-    n.append(el("section","project-switch",row(picker,muted((p?.members||1)+" 位项目成员")),
-      manage&&p?.memberIDs?action(t.admin?"管理项目成员":"查看项目成员",()=>membersForm(p),"team"):null));
-  }
-  const others=()=>team().members.filter(x=>!x.mine);
-  const mine=()=>data.roles.filter(r=>r.mine).map(x=>({...x,published:current()?.published?.includes(x.id)??x.published}));
-  const pickProject=()=>project||team()?.project||data.projects[0]?.name||"";
+  const current=name=>data?.projects?.find(p=>p.name===name);
+  const scopeOf=p=>({project:p.name,revision:p.revision});
+  const pickProject=()=>project||data.projects[0]?.name||"";
   const field=(label,input,help)=>el("label","field",el("span","",label),input,help?muted(help):null);
   const entry=(placeholder="",value="",max=128)=>{
     const n=el("input","editor");n.type="text";n.placeholder=placeholder;n.value=value;n.maxLength=max;n.autocomplete="off";return n;
@@ -82,8 +51,14 @@ window.broConsole=(()=>{
     return diff?Math.floor(diff/60)+" 分 "+String(diff%60).padStart(2,"0")+" 秒":"已过期";
   }
   function close(){
+    clearInterval(editing);editing=null;
     clearInterval(timer);timer=null;
     if(dialog){const prev=dialog;dialog=null;prev.close();prev.remove()}
+  }
+  let editing=null;
+  function keepEditing(){
+    if(!dialog||!activeContext)return;
+    call("bro_manage",{op:"update",workspace:"personal",context:activeContext,fields:{kind:"editing"}}).catch(()=>{});
   }
   function modal(title,body,buttons=[],cancel="取消"){
     close();
@@ -95,6 +70,9 @@ window.broConsole=(()=>{
     d.append(head,el("div","sheet-content stack",body),foot);
     d.addEventListener("cancel",e=>{e.preventDefault();if(!saving)close()});
     dialog=d;document.body.append(d);d.showModal();
+    if(d.querySelector("input:not([readonly]),textarea:not([readonly]),select")){
+      keepEditing();editing=setInterval(keepEditing,45000);
+    }
     const focus=d.querySelector("input:not([type=checkbox]), textarea, select");
     if(focus)focus.focus({preventScroll:true});
     return d;
@@ -105,12 +83,13 @@ window.broConsole=(()=>{
     const n=dialog.querySelector(".form-error");n.textContent=msg;n.hidden=false;
   }
   function reset(){
-    close();sequence++;discoveryContext="";activeContext="";activeProject="";pageKey="team";filter="";group="all";project="";connecting=false;
+    close();sequence++;activeContext="";pageKey="team";filter="";group="all";project="";connecting=false;
   }
   function before(d){
     if(activeContext&&activeContext!==d.context)reset();
     activeContext=d.context||"";
-    if(!d.projects?.some(p=>p.team&&p.name===activeProject))activeProject=d.team?.project||"";
+    if(project&&!d.projects?.some(p=>p.name===project))project="";
+    if(d.profile&&!d.profile.ready&&!data?.profile?.ready&&pageKey==="team")pageKey="agents";
   }
   async function get(kind,id){
     const current=activeContext;
@@ -148,48 +127,46 @@ window.broConsole=(()=>{
     await refresh();
   }
   function choose(key,nextGroup="all",p=""){
-    if(key!=="team"&&team()?.browsing&&!team().id&&!team().busy){
-      discoveryContext="";
-      change("discover",{enabled:false});
-    }
     pageKey=key;filter="";group=nextGroup;project=p;draw(data);
     window.scrollTo({top:0});
     root.querySelector('nav [aria-current]')?.scrollIntoView({block:"nearest",inline:"nearest"});
   }
   function page(d){
     if(!d.managed){
-      const block=empty("连接这台 Mac 上的布洛","确认一次后，你可以在 Codex 内加入团队、点名提问和管理知识。个人资料默认不共享。",
+      const block=empty("连接这台 Mac 上的布洛","在 Codex 里添加联系人、加入项目和管理知识。个人资料默认不共享。",
         strong("连接我的工作区",connect,"open"));
-      block.append(muted("请在布洛客户端窗口中确认。随时可在设置里关闭。"));
+      block.append(muted("只需在布洛客户端确认一次。随时可在设置里关闭。"));
       return el("div","workspace console",block);
     }
-    const t=d.team;
-    const counts={team:t.members.length,projects:d.projects.length,agents:mine().length,
-                  knowledge:d.knowledge.length,grants:d.grants.filter(g=>g.active).length,audit:d.auditTotal};
+    if(d.consoleVersion!==8||!d.profile)return empty("请更新布洛客户端","当前插件需要 0.8 版布洛。请打开应用完成更新。",action("刷新",refresh,"refresh"));
+    const t=d.profile, waiting=d.invitations.filter(i=>i.incoming).length;
+    const counts={team:d.contacts.length,projects:d.projects.length,knowledge:d.knowledge.length,
+                  grants:d.grants.filter(g=>g.active).length+d.personalFields.filter(f=>f.audience!=="none").length,audit:d.auditTotal};
     const brand=el("img");brand.src=document.querySelector("link[rel=icon]").href;brand.alt="";
     const header=el("div","toolbar",
       el("div","brand",brand,"布洛",t.name?el("span","team-label",t.name):null),
-      row(t.name?badge(t.connected?"团队在线":t.busy?"连接中":"已断开",t.connected?"on":""):badge("本机工作区"),
+      row(t.ready?badge(!t.running?"未连接":t.paused?"已暂停回答":"局域网在线",t.running&&!t.paused?"on":""):badge("本机工作区"),
         d.waiting?strong(d.waiting+" 待回复",()=>choose("audit","pending"),"inbox"):null,
-        action("刷新",refresh,"refresh","icon"),action("打开布洛客户端",()=>openNative("team"),"open","icon")));
+        action("刷新",refresh,"refresh","icon"),action("打开布洛客户端",()=>openNative(pageKey==="settings"?"agents":pageKey),"open","icon")));
     const nav=el("nav");nav.setAttribute("aria-label","工作区导航");
     for(const [k,title] of Object.entries(labels)){
-      if(k==="grants"||k==="settings")nav.append(el("div","divider"));
+      if(k==="knowledge"||k==="settings")nav.append(el("div","divider"));
       const b=action(title,()=>choose(k),k,k===pageKey?"active":"");
       if(k===pageKey)b.setAttribute("aria-current","page");
-      if(k==="audit"&&d.waiting)b.append(badge(d.waiting,"on"));
-      else if(k==="team"&&t.pending.length)b.append(badge(t.pending.length,"on"));
+      const pending=k==="audit"?d.waiting:k==="team"?d.requests.length:k==="projects"?waiting:0;
+      if(pending)b.append(badge(pending,"on"));
       else if(k in counts)b.append(el("span","total",counts[k]));
       nav.append(b);
     }
     const compact=select(Object.entries(labels),pageKey);
-    compact.classList.add("compact-nav");
-    compact.setAttribute("aria-label","切换工作区页面");
+    compact.classList.add("compact-nav");compact.setAttribute("aria-label","切换工作区页面");
     compact.onchange=()=>choose(compact.value);
     const main=el("section","grow pane");
     if(t.issue)main.append(el("div","warning",t.issue));
-    if(d.waiting&&pageKey!=="audit")main.append(el("div","nudge",icon("inbox"),lead("有 "+d.waiting+" 条问题等你回复","确认前不会发出任何文字。"),action("去回复",()=>choose("audit","pending"))));
-    const fns={team:teamPage,projects:projectPage,agents:agentPage,knowledge:notePage,grants:grantPage,audit:auditPage,settings:settingsPage};
+    if(!t.ready&&pageKey!=="agents")main.append(el("div","nudge",lead("还没有设置名字","保存后可以在局域网添加联系人。"),action("去设置",()=>choose("agents"))));
+    if(d.requests.length&&pageKey!=="team")main.append(el("div","nudge",lead("有待核对的联系人","请与对方核对六位号码。"),action("查看",()=>choose("team"))));
+    if(waiting&&pageKey!=="projects")main.append(el("div","nudge",lead("你收到了项目邀请","确认后才会加入项目。"),action("查看",()=>choose("projects"))));
+    const fns={team:contactsPage,projects:projectPage,agents:profilePage,knowledge:notePage,grants:grantPage,audit:auditPage,settings:settingsPage};
     fns[pageKey](main);
     return el("div","workspace console",header,compact,el("div","grid",nav,main));
   }
@@ -210,7 +187,7 @@ window.broConsole=(()=>{
         (!q||[x.title,x.role,x.name,x.broName,x.person,x.question,x.recipient,x.trigger,x.summary,x.project,x.source,x.method,x.status,
           ...(x.roles||[]).map(r=>r.role+" "+r.summary)].join(" ").toLocaleLowerCase().includes(q)));
       holder.replaceChildren(...visible.map(drawItem));
-      if(!visible.length)holder.append(empty(q?"没找到匹配项":description,q?"试试同事名字、角色或项目名。":"",options.emptyAction));
+      if(!visible.length)holder.append(empty(q?"没找到匹配项":description,q?"试试同事的名字或项目名。":"",options.emptyAction));
     }
     input.oninput=()=>{filter=input.value;render()};
     render();n.append(bar,holder);
@@ -225,215 +202,213 @@ window.broConsole=(()=>{
   }
 
 
-  function teamPage(n){
-    const t=team();
-    if(!t.id){
-      if(t.busy){
-        discoveryContext="";
-        heading(n,t.applyingProject?("正在申请加入「"+t.applyingProject+"」"):"正在用邀请加入团队");
-        const panel=stack(el("h2","",t.joinCode?"与管理员核对六位号码":"正在验证团队身份"),
-          t.joinCode?el("div","digits",t.joinCode):null,text(t.status),
-          t.joinCode&&t.applying&&!t.confirmed?strong("号码一致，确认加入",()=>change("confirmNearby",{id:t.applying,code:t.joinCode})):null,
-          action("取消申请",()=>change("cancelJoin")));
-        n.append(el("div","intro",panel));return;
-      }
-      if(discoveryContext!==activeContext&&!document.hidden){
-        discoveryContext=activeContext;
-        if(!t.browsing)queueMicrotask(()=>{if(!document.hidden&&pageKey==="team"&&team()===t&&!dialog)change("discover",{enabled:true})});
-      }
-      heading(n,"在附近选一个项目组。双方核对号码后，就能看到成员、点名提问。",
-        action("用邀请加入",()=>joinForm(),"copy"),action("创建项目组",createForm,"plus"));
-      n.append(spread(el("h2","section-title","附近的项目组"),action(t.browsing?"停止查找":"重新查找",()=>change("discover",{enabled:!t.browsing}))));
-      const groups=t.nearbyProjects||(t.nearby||[]).map(name=>({id:name,name,canApply:false}));
-      if(!groups.length)n.append(empty(t.browsing?"正在查找附近的布洛项目组…":"暂时没有项目组",
-        "请连接同一局域网并允许访问本地网络。隐藏的项目组可用管理员私发的邀请加入。"));
-      for(const g of groups)n.append(el("div","item",el("div","idIcon",icon("projects")),
-        lead(g.project||g.name,g.canApply?g.name+" · 双方确认后加入":"只显示团队名 · 需要一次性邀请"),
-        g.canApply?strong("申请加入",()=>joinForm(g)):action("用邀请加入",()=>joinForm(g))));
-      n.append(el("div","foot",icon("team"),text("只查找管理员选择展示的项目。加入前看不到成员名单，加入后也不会自动共享文件或历史对话。","muted")));
+  function profileForm(){
+    const t=data.profile;
+    const name=entry("同事怎么称呼你",t.name,24);
+    const alias=entry("例如，小布",t.broName,24);
+    const [label,visible]=check("允许附近的人发现我",t.ready&&t.visible);
+    const save=()=>change("profile",{name:name.value,broName:alias.value||name.value.trim().slice(0,20)+"的布洛",visible:visible.checked},
+      "已保存我的布洛",!t.ready?()=>choose("team"):null);
+    modal(t.ready?"修改名片":"设置我的布洛",stack(field("你的名字",name),field("布洛名字",alias,"可留空，默认用你的名字生成。"),
+      label,muted("开启后，同一局域网能看到两个名字。个人资料需要单独授权。你也可以保持隐身，主动添加附近的人。")),
+      [strong(t.ready?"保存":"保存并查看联系人",save)]);
+  }
+  function profilePage(n){
+    const t=data.profile;
+    if(!t.ready){
+      heading(n,"一人一个布洛，联系人和项目都通过这张名片找到你。");
+      n.append(el("div","intro",el("div","big-icon",icon("agents")),el("h2","","先给布洛起个名字"),
+        text("默认隐身。个人介绍、设备和知识都由你决定是否开放。"),row(strong("设置我的布洛",profileForm,"plus"))));
       return;
     }
-    const online=t.members.filter(m=>m.online).length;
-    heading(n,t.name+" · "+t.members.length+" 位团队成员，"+online+" 位在线",
-      t.admin&&t.connected&&!t.pending.length?strong("复制邀请",()=>change("copyInvite",{},"已复制一次性邀请，请私下发给一位同事。"),"copy"):null,
-      action("团队设置",()=>choose("settings"),"settings"));
-    if(!t.connected)n.append(el("div","nudge",lead(t.status||"团队未连接",t.admin?"恢复后同事可以重新接入。":"主机与此设备需在同一局域网。"),
-      t.busy?badge("连接中"):strong(t.admin?"启动服务":"重新连接",()=>change("network",{enabled:true}))));
-    if(t.inviteExpiry>Date.now()/1000)n.append(el("div","nudge",lead("一次性邀请已生成",asDate(t.inviteExpiry)+" 前有效。收到申请后请核对号码。"),action("作废",()=>change("cancelInvite",{},"邀请已作废"))));
-    for(const req of t.pending)n.append(el("div","nudge",lead(req.name+" 申请加入",req.approved?"已核对，等待申请人确认。":"请与申请人核对六位号码。"),
-      action("拒绝",()=>change("decide",{id:req.id,enabled:false})),
-      req.approved?badge("等待确认"):strong("核对号码",()=>reviewApplication(req,t))));
-    if(t.paused)n.append(el("div","nudge",lead("已暂停接收问题","之前的授权会保留。"),action("恢复接收",()=>change("pause",{enabled:false}))));
-    switchProject(n,true);
-    const people=[...t.members].sort((a,b)=>Number(a.mine)-Number(b.mine)||Number(b.online)-Number(a.online));
-    listing(n,people,memberRow,"还没有成员");
-    n.append(el("div","foot",icon("chat"),text("在任意 Codex 会话输入「用布洛问同事名，…」。点名只影响这一轮。","muted")));
+    heading(n,"这张名片会显示在你的联系人列表和共同项目里。",action("修改名片",profileForm,"edit"));
+    n.append(el("section","policy",
+      row(avatar(t.name,t.id),lead(t.name,t.broName+" · "+t.provider),badge(t.visible?"附近可见":"附近隐身")),
+      visibilitySwitch(),receiveSwitch()));
+    n.append(spread(lead("个人问答","仅向已绑定的联系人开放。单独加入一个项目，不会获得这些权限。"),
+      action("共享授权",()=>choose("grants","personal"),"grants")));
+    personalRows(n);
   }
-  function reviewApplication(req,t){
-    const projects=data.projects.filter(p=>p.team&&p.groupID);
-    const entry=projects.find(p=>p.groupID===t.id);
-    const body=stack(text("请核对双方屏幕上的六位号码，一致后再允许加入「"+t.name+"」。"));
-    const choice=select([["","仅加入团队"],...projects.map(p=>[p.groupID,p.name])],projects.length===1&&entry?entry.groupID:"");
-    if(req.canChooseProject)body.append(field("通过后",choice,"选中项目后，成员可以提问并使用该项目共享给全组的知识。之后仍可调整。"));
-    else if(entry)body.append(text("通过后加入「"+entry.name+"」，可以提问并使用该项目共享给全组的知识。"));
-    modal("与 "+req.name+" 核对 "+req.code,body,[strong("一致，允许加入",()=>{
-      const fields={id:req.id,enabled:true,code:req.code};
-      if(req.canChooseProject)fields.groupID=choice.value;
-      return change("decide",fields,"已处理申请");
-    })]);
+  function visibilitySwitch(){
+    const t=data.profile;
+    return toggle("允许附近的人发现我","开启时只显示你的名字和布洛名字。关闭后仍可联系已绑定的人。",t.visible,
+      v=>change("profile",{name:t.name,broName:t.broName,visible:v}));
   }
-  function memberRow(m){
-    const active=m.online&&!m.paused;
-    const contact=m.roles.find(r=>r.contact);
-    const agents=m.roles.filter(r=>!r.contact);
-    const state=!m.online?"离线":m.paused?"已暂停":"在线";
-    const tags=row(el("h3","",m.name),m.mine?badge("我"):null,m.admin?badge("管理员"):null,badge(state,active?"on":""));
-    const line=!team().project||m.joined===false?"未加入当前项目":m.mine?"以「"+m.name+"」参与 "+team().project:!m.online?"等待同事重新连接":m.paused?"对方暂停接收问题":contact?
-      (contact.automatic?"可直接讨论项目工作 · AI 可自动回答":"可直接讨论项目工作 · 由对方确认或回复"):agents.length?"可联系已发布的角色":"对方暂无提问入口，请确认两边都已更新布洛。";
-    const button=m.mine&&team().project?action("我的共享",()=>choose("grants")):active&&contact?
-      strong("提问",()=>mention(m,contact),"chat"):null;
-    const card=el("article","person",el("div","item",avatar(m.name,m.id),el("div","grow",tags,text((m.broName?m.broName+" · ":"")+line)),button));
-    for(const r of agents){
-      card.append(el("div","member-role",icon("agents"),lead(r.role,r.summary),
-         active&&!m.mine?action("问助手",()=>mention(m,r),null,"ask"):null));
+  function receiveSwitch(){
+    return toggle("接收提问",data.profile.paused?"已暂停。原有项目和授权都保留。":"按你的个人授权和项目规则回答。",!data.profile.paused,v=>
+      v?change("pause",{enabled:false}):confirmation("暂停接收提问？","正在等待回复的问题会停止，已有授权仍然保留。","暂停接收",()=>change("pause",{enabled:true})));
+  }
+  function personalRows(n){
+    const list=el("div","list");
+    for(const item of data.personalFields){
+      const on=item.audience!=="none";
+      const scope=item.audience==="selected"?"指定 "+item.members.length+" 人":on?"全部联系人":"未开放";
+      list.append(el("article","item",el("div","grow",row(el("h3","",item.title),badge(scope,on?"on":"")),text(item.detail)),
+        action("设置",()=>personalForm(item))));
     }
-    return card;
+    n.append(list);
   }
-  function mention(m,role){
-    const r={name:m.name,role:roleName(role),remote:true,project:team().project};
+  function personalForm(item){
+    const scope=select([["none","不开放"],["selected","指定联系人"],["all","全部联系人"]],item.audience);
+    const value=item.live?null:area("只填写你愿意提供的内容",item.value,4,item.id==="knowledge"?4000:1000);
+    const map=new Map(), list=stack(), hint=muted("");
+    for(const person of data.contacts.filter(x=>x.bound)){
+      const [line,b]=check(person.name+" · "+person.broName,item.members.includes(person.id));
+      map.set(person.id,b);list.append(line);
+    }
+    if(!map.size)list.append(muted("需要先绑定至少一位联系人。"));
+    const body=stack(text(item.detail),value?field("允许提供的内容",value):null,field("谁可以问",scope),hint,list);
+    const update=()=>{
+      list.hidden=scope.value!=="selected";
+      hint.textContent=scope.value==="all"?"包括以后新绑定的联系人。":scope.value==="none"?"保留你填写的内容，停止向所有人提供。":"仅所选联系人可以问。";
+    };
+    scope.onchange=update;update();
+    const save=()=>{
+      const members=[...map].filter(([,b])=>b.checked).map(([id])=>id);
+      if(scope.value==="selected"&&!members.length)return error("请选择一位或多位联系人。");
+      return change("personal",{kind:item.id,value:value?.value||"",audience:scope.value,members:members.join(",")},"个人权限已更新");
+    };
+    modal(item.title,body,[strong("保存",save)]);
+  }
+  function mention(m,name=""){
+    const r={name:m.name,role:m.broName,remote:true,project:name};
     if(canDraft)return draft(r);
-    const line="在「"+r.project+"」项目用布洛问"+r.name+"（"+r.role+"），";
+    const line=(name?"在「"+name+"」项目里":"")+"用布洛问"+m.name+"（"+m.broName+"），";
     const box=area("",line,2);box.readOnly=true;
-    modal("在 Codex 里问 "+r.name,stack(text("复制下方点名文字，在任意会话粘贴后补充问题。"),box),[
+    modal("在 Codex 里问 "+m.name,stack(text("复制到任意会话，补充问题后发送。"),box),[
       strong("复制点名",async()=>{
         try{await navigator.clipboard.writeText(line);close();notify("已复制，粘贴到会话后补充问题。")}
         catch{box.focus();box.select();error("已选中，请按 ⌘C 复制。")}
       },"copy")],"完成");
   }
-  const initialWork=work=>field("同事问本项目工作时",work,"其他项目、未共享文件和私人问题默认不答。AI 处理问题可能产生模型用量。");
-  const visibilityLabels={listed:"可申请加入",invitation:"只显示团队名",hidden:"隐藏项目组"};
-  const visibilityNotes={
-    listed:"同一局域网的人可见团队名和项目名，加入前双方都需核对号码。",
-    invitation:"附近只能看到团队名，须通过一次性邀请加入。",
-    hidden:"附近列表不显示这个项目组。新成员通过邀请加入，已有成员仍可连接。"
-  };
-  function visibilityField(picker){
-    const note=muted(visibilityNotes[picker.value]);
-    picker.onchange=()=>{note.textContent=visibilityNotes[picker.value]};
-    return stack(field("附近可见",picker),note);
+  function contactDetail(m){
+    const projects=data.projects.filter(p=>p.memberIDs.includes(m.id));
+    const shared=projects.map(p=>{
+      const peer=p.members.find(x=>x.id===m.id);
+      return spread(lead(p.name,p.mine?"我创建的项目":"共同参与的项目"),
+        peer?.online?action("问项目",()=>{close();return mention(peer,p.name)},"chat"):badge("离线"));
+    });
+    const unbind=()=>confirmation("解除与 "+m.name+" 的绑定？","私人提问和给此人的定向个人授权将停止。共同项目和项目内的授权继续保留。","解除绑定",
+      ()=>change("unbind",{id:m.id},"已解除联系人绑定"),true);
+    modal(m.name,stack(row(avatar(m.name,m.id),lead(m.broName,m.online?"在线":"离线")),
+       el("h3","","共同项目"),...(shared.length?shared:[muted("还没有共同项目。")]),
+       !m.bound?text("等待旧版联系人升级并重新连接。"):null),
+       [...(m.bound?[danger("解除绑定",unbind)]:[]),action("个人授权",()=>{close();choose("grants","personal")})],"关闭");
   }
-  function createForm(){
-    const work=select(Object.entries(workNames),"automatic");
-    const name=entry("如 产品研发组","",24),p=entry("输入或使用现有项目",pickProject(),48),me=entry("同事看到的名字","",24);
-    const nick=entry("选填，例如 小布","",24),visible=select(Object.entries(visibilityLabels),"listed");
-    modal("在这台 Mac 上创建项目组",stack(field("团队名",name),field("工作项目",p),field("我的显示名",me),
-      field("布洛名字",nick),visibilityField(visible),initialWork(work),text("这台 Mac 将托管团队，退出布洛或合盖会断开连接。")),
-      [strong("创建并启动",()=>change("create",{name:name.value,project:p.value,display:me.value,work:work.value,broName:nick.value,visibility:visible.value}))]);
+  function contactsPage(n){
+    const t=data.profile;
+    heading(n,"添加联系人后可以直接提问。项目成员之间也可以通过共同项目提问。",
+      t.ready?action(t.visible?"附近可见":"附近隐身",profileForm,"settings"):null);
+    if(!t.ready)return;
+    if(!t.running)n.append(el("div","nudge",lead("当前未连接","项目和个人授权都保留在本机。"),strong("开始连接",()=>change("network",{enabled:true}))));
+    if(t.migrating)n.append(el("div","hint","旧版配对已保留。请让原来的联系人也升级到 0.8，在同一局域网打开布洛以完成连接。"));
+    for(const q of data.requests){
+      const code=el("span","digits",q.code);
+      n.append(el("section","policy",spread(lead(q.person.name+" · "+q.person.broName,
+        q.confirmed?"已确认，等待对方确认。":"请与对方核对六位号码，相同后再确认。"),code),
+        row(danger(q.incoming?"拒绝":"取消申请",()=>change("refuse",{id:q.id})),
+          q.confirmed?null:strong("号码一致，确认绑定",()=>change("confirm",{id:q.id,code:q.code},"已确认号码")))));
+    }
+    if(t.running){
+      const people=data.nearby.filter(m=>!data.contacts.some(p=>p.id===m.id)&&!data.requests.some(q=>q.person.id===m.id)&&!m.mine);
+      const nearby=el("section","nearby",spread(el("h2","","附近的人"),action("刷新附近的人",refresh,"refresh","icon")));
+      for(const m of people)nearby.append(el("article","item",avatar(m.name,m.id),lead(m.name,m.broName),
+        action("添加联系人",()=>change("bind",{id:m.id},"已申请，请和对方核对号码。"),"plus")));
+      if(!people.length)nearby.append(text("请让对方在同一局域网开启「允许附近的人发现我」。你可以保持隐身。"));
+      n.append(nearby);
+    }
+    n.append(el("h2","list-heading","已绑定的联系人"));
+    listing(n,data.contacts,m=>el("article","item",avatar(m.name,m.id),
+        el("div","grow",row(el("h3","",m.name),badge(m.online?"在线":!m.bound?"等待升级":"离线",m.online?"on":"")),
+          text([m.broName,...m.projects].join(" · "))),
+        row(action("详情",()=>contactDetail(m)),m.online?strong("提问",()=>mention(m),"chat"):null)),
+      "还没有联系人");
   }
-  function joinForm(g){
-    const nearby=g?.canApply, work=select(Object.entries(workNames),"automatic");
-    const me=entry("同事看到的名字","",24),nick=entry("选填，例如 小布","",24);
-    const hint=nearby?"提交后请与管理员核对双方屏幕上的号码。一致后确认加入。":"先复制管理员私发的整段邀请，再点下方按钮。布洛仅在点击时从本机剪贴板读取邀请。";
-    modal(nearby?"申请加入 "+g.project:"用邀请加入",stack(g?lead(g.name,g.project):null,field("我的显示名",me),field("布洛名字",nick),
-      initialWork(work),el("div","hint",hint)),
-      [strong(nearby?"提交申请":"从剪贴板申请加入",()=>change(nearby?"applyNearby":"join",
-        {display:me.value,broName:nick.value,id:g?.id||"",work:work.value}))]);
+  function addProject(){
+    const title=entry("项目名称","",48);
+    const save=()=>{
+      if(data.projects.some(p=>p.name===title.value.trim()))return error("已存在同名项目。请换个名字。");
+      return change("project",{project:title.value},"已创建本机项目",()=>choose("projects","all",title.value.trim()));
+    };
+    title.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)save()};
+    modal("新建项目",field("项目名称",title,"新项目只有你自己。邀请联系人并得到确认后，对方才会加入。"),[strong("创建",save)]);
   }
-  function nameForm(t){
-    const nick=entry(t.me+"的布洛",t.nickname||"",24);
-    const id=t.members.find(m=>m.mine)?.id;
-    modal("给布洛起名",field("布洛名字",nick,"同组可见，留空恢复默认名字。你的姓名不会变。"),
-      [strong("保存",()=>change("broName",{id,broName:nick.value},"布洛名字已更新"))]);
+  function inviteForm(p){
+    const pending=data.invitations.filter(i=>!i.incoming&&i.projectID===p.id);
+    const available=data.contacts.filter(m=>m.bound&&!p.memberIDs.includes(m.id)&&!pending.some(i=>i.person.id===m.id));
+    const list=stack(text("邀请加入「"+p.name+"」。对方接受后可向项目成员提问，并使用已向全项目开放的知识。"));
+    for(const m of available){
+      list.append(spread(row(avatar(m.name,m.id),lead(m.name,m.broName+" · "+(m.online?"在线":"离线，上线后送达"))),
+        action("邀请",()=>change("invite",{...scopeOf(p),id:m.id},"已发出项目邀请，等待对方确认。"),"plus")));
+    }
+    if(!available.length)list.append(muted("没有其他已绑定的联系人可邀请。"));
+    modal("邀请联系人",list,[action("添加联系人",()=>{close();choose("team")},"team")],"关闭");
   }
-  function visibilityForm(t){
-    const visible=select(Object.entries(visibilityLabels),t.visibility||"invitation");
-    modal("谁能在附近看到项目组",stack(visibilityField(visible),
-      t.pending.some(r=>r.nearby)?text("关闭申请会取消未完成的附近申请。"):null),
-      [strong("保存",()=>change("visibility",{id:t.id,visibility:visible.value},"可见范围已保存"))]);
+  function invitations(n){
+    for(const q of data.invitations.filter(x=>x.incoming)){
+      const approve=()=>change("accept",{id:q.id},"已接受邀请，项目成员由创建者同步。");
+      n.append(el("section","policy",spread(lead(q.project,q.person.name+" · "+q.person.broName+" 邀请你加入项目"),badge("待确认","on")),
+        text("加入后，成员可直接问你项目问题。默认由 AI 回答，可能产生模型用量。个人资料与本机文件不会自动共享。"),
+        row(action("拒绝",()=>change("decline",{id:q.id},"已拒绝邀请")),strong("接受邀请",approve))));
+    }
   }
   function projectPage(n){
-    heading(n,"从团队里勾选项目成员。未开通协作的项目只在本机可见。",strong("新建项目",()=>{
-      const name=entry("项目名称","",48);
-      modal("新建本机项目",field("项目名称",name,"新项目默认仅自己可见。"),[strong("创建",()=>change("project",{project:name.value},"项目已保存"))]);
-    },"plus"));
-    listing(n,[...data.projects].sort((a,b)=>Number(b.team)-Number(a.team)),p=>
-      el("article","item",el("div","idIcon",icon("projects")),el("div","grow",
-        row(el("h3","",p.name),badge(p.team?team().name:"仅本机",p.team?"on":"")),
-        text((p.team?p.members+" 位成员 · ":"")+p.sessions+" 条会话 · "+p.notes+" 份知识")),
-        row(p.team||team()?.admin?action(p.team?"成员":"添加成员",()=>membersForm(p),null,p.team?"ghost":"primary"):null,
-          action("知识",()=>choose("knowledge","all",p.name)),action("记录",()=>choose("audit","all",p.name)))),
-      "还没有项目");
+    const p=current(project);
+    if(p)return projectDetail(n,p);
+    heading(n,"你创建或接受邀请加入的项目。每个项目单独管理成员和知识。",strong("新建项目",addProject,"plus"));
+    invitations(n);
+    listing(n,data.projects,p=>{
+      const invited=data.invitations.filter(i=>!i.incoming&&p.id===i.projectID).length;
+      const details=[p.shared?(p.mine?"我创建":"我加入"):"仅本机",p.members.length+" 人",p.notes+" 份知识",invited?"待确认 "+invited+" 人":""];
+      const view=()=>choose("projects","all",p.name);
+      return el("article","item",el("div","idIcon",icon("projects")),
+        el("div","grow",action(p.name,view,null,"nameLink"),text(details.filter(Boolean).join(" · "))),
+        row(data.profile.ready&&p.mine&&(p.shared||!p.protected)?action("邀请",()=>inviteForm(p),"plus"):null,
+          action("查看项目",view,"arrow","icon")));
+    },"还没有项目",{emptyAction:action("新建项目",addProject,"plus")});
   }
-  function membersForm(p){
-    const t=team();
-    if(!t.id)return choose("team");
-    if(!t.multiProject){
-      if(p.team)return choose("team");
-      return notify("请先更新团队主机上的布洛。");
+  function projectDetail(n,p){
+    const canInvite=p.mine&&data.profile.ready&&(p.shared||!p.protected);
+    n.append(action("我的项目",()=>choose("projects"),"back","plain"),
+      el("div","heading spread",el("div","grow",el("h1","",p.name),text(p.shared?(p.mine?"我创建的项目":"我加入的项目"):"本机项目")),
+        canInvite?strong("邀请联系人",()=>inviteForm(p),"plus"):null));
+    if(!p.shared&&p.protected)n.append(el("div","hint","正在等待原来的项目创建者上线并完成升级。"));
+    n.append(row(action("知识库 · "+p.notes,()=>choose("knowledge","all",p.name),"knowledge"),
+      action("共享授权",()=>choose("grants","all",p.name),"grants")));
+    if(p.shared)n.append(el("section","policy scope-settings",
+      spread(lead("别人问我",workNames[p.policy.work]+(p.policy.purpose?" · "+p.policy.purpose:"")),action("回答范围",()=>policyForm(p),"settings")),
+      toggle("允许我的 AI 自动咨询","仅向本项目成员发出必要的子问题。关闭后需要明确点名。",p.autoConsult,
+        v=>change("auto",{...scopeOf(p),enabled:v}))));
+    n.append(el("h2","list-heading","项目成员 · "+p.members.length));
+    const list=el("div","list");
+    for(const m of p.members){
+      const remove=()=>confirmation("移出 "+m.name+"？","对方将失去本项目的访问权，其他项目与私人联系保留。","移出项目",
+        ()=>change("removeMember",{...scopeOf(p),id:m.id},"已移出项目"),true);
+      const tags=row(el("h3","",m.name||"我"),m.mine?badge("我"):null,p.ownerID===m.id?badge("创建者"):null,
+        !m.mine?badge(m.online?"在线":"离线",m.online?"on":""):null);
+      list.append(el("article","item",avatar(m.name||"我",m.id),
+        el("div","grow",tags,text([m.broName,m.mine?"":m.bound?"已绑定":"仅项目联系"].filter(Boolean).join(" · "))),
+        row(p.mine&&!m.mine?danger("移出",remove):null,!m.mine&&m.online?strong("提问",()=>mention(m,p.name),"chat"):null)));
     }
-    const original=new Set(p.memberIDs||[]);
-    const selected=new Set(others().filter(m=>original.has(m.id)).map(m=>m.id));
-    const rows=stack();
-    const enabled=t.admin&&t.connected;
-    for(const m of t.members){
-      const inProject=m.mine||original.has(m.id);
-      if(!t.admin&&!inProject)continue;
-      const [label,input]=check(m.name+(m.mine?"（我）":""),inProject);
-      input.disabled=m.mine||!enabled;
-      input.onchange=()=>{if(input.checked)selected.add(m.id);else selected.delete(m.id)};
-      rows.append(spread(label,badge(m.online?"在线":"离线",m.online?"on":"")));
+    for(const q of data.invitations.filter(x=>!x.incoming&&x.projectID===p.id)){
+      list.append(el("article","item",avatar(q.person.name,q.person.id),lead(q.person.name,"等待对方确认"),
+        action("撤回邀请",()=>change("withdraw",{id:q.id},"已撤回项目邀请"))));
     }
-    const save=()=>{
-      if(!p.team&&!selected.size)return error("请先勾选一位同事。");
-      return change("projectMembers",{project:p.name,members:[...selected].join(","),
-        revision:p.revision||"",confirmed:true},"已更新「"+p.name+"」的项目成员",()=>{activeProject=p.name;draw(data)});
-    };
-    const buttons=[];
-    if(p.team&&enabled)buttons.push(danger("停止项目协作",()=>confirmation("停止「"+p.name+"」的项目协作？",
-      "全组将停止使用这个项目的协作和共享。团队身份、其他项目和各自的本机记录保留。","停止项目协作",
-      ()=>change("stopProject",{project:p.name,revision:p.revision,confirmed:true},"已停止这个项目的协作"),true)));
-    if(enabled&&others().length)buttons.push(strong("保存成员",save));
-    if(p.team&&!t.admin&&t.connected)buttons.push(danger("退出项目",()=>confirmation("退出「"+p.name+"」？",
-      "退出后停止该项目的共享与问答。你仍在团队中。","退出项目",()=>change("leaveProject",{project:p.name,revision:p.revision,confirmed:true},"已请求退出项目"),true)));
-    modal(p.name+" · 项目成员",stack(
-      text(!t.connected?"团队未连接。连接后即可管理成员。":!t.admin?"由团队管理员维护成员范围。":
-        !others().length?"请先在团队页邀请一位同事。":"勾选团队同事加入这个项目，取消勾选只会把对方从本项目移出。"),
-      rows,muted("离线成员在重连后同步。加入后能提问并使用本项目已共享给全组的知识，未授权的历史对话和文件保持私有。")),buttons);
+    n.append(list);
+    if(p.shared){
+      const label=p.mine?"停止项目协作":"退出项目";
+      const note=p.mine?"项目成员将停止协作。将撤销本项目的共享，保留本机项目、知识、历史会话和联系人。":"将停止参与本项目，撤销该项目的共享。保留本机资料、历史会话和联系人。";
+      n.append(el("div","foot",danger(label,()=>confirmation(label+"？",note,label,
+        ()=>change(p.mine?"stopProject":"leaveProject",scopeOf(p),"已停止本项目的协作",()=>choose("projects")),true))));
+    }
   }
-  function agentPage(n){
-    heading(n,"你可以保留多个角色。与同事直接对话无需发布角色。",strong("新建 Agent",()=>agentForm(),"plus"));
-    switchProject(n);
-    listing(n,mine(),a=>el("article","item",el("div","idIcon",icon("agents")),
-      el("div","grow",row(el("h3","",a.role),a.primary?badge("主助手"):null,a.published?badge("团队可见","on"):null,
-         !a.enabled?badge("停用"):null),text(a.provider+(a.summary?" · "+a.summary:""))),
-      row(action("编辑",()=>agentForm(a)),team().project&&a.enabled?action(a.published?"下架":"发布",()=>
-         confirmation(a.published?"下架「"+a.role+"」？":"发布「"+a.role+"」？",
-           a.published?"已绑定的角色授权会被撤销。仍可直接问你项目问题。":"本项目成员可见角色名称和简介，提问时沿用本项目工作范围。",
-           a.published?"下架":"发布",()=>change("publish",{...projectScope(),id:a.id,version:a.version,enabled:!a.published}),a.published)):null)),
-      "还没有自己的角色");
-  }
-  async function agentForm(a){
-    const full=a?await get("agent",a.id):{};
-    if(a&&a.version!==full.version)throw new Error("角色配置已更新，请先刷新。");
-    const title=entry("如 后端研发",a?.role,48),summary=entry("负责的工作",a?.summary,240),
-      engine=select([["codex","Codex"],["claude","Claude Code"],["antigravity","Antigravity"]],a?.providerID),
-      skills=entry("用顿号隔开",full.skills,600),soul=area("这个角色怎样工作",full.soul,4,5000);
-    const [on,enabled]=check("启用",a?.enabled??true),[star,primary]=check("设为主助手",!!a?.primary);
-    if(a?.primary)primary.disabled=true;
-    modal(a?"编辑我的 Agent":"新建 Agent",stack(field("角色名称",title),field("简介",summary),field("模型入口",engine,"使用本机已安装并登录的适配器。"),
-      field("工作原则",soul),field("能力标签",skills),row(on,star),a?muted("修改角色内容会撤销与旧配置绑定的授权，需重新发布。"):null),
-      [strong("保存",()=>change("agent",{id:a?.id,version:a?.version,title:title.value,summary:summary.value,provider:engine.value,
-         skills:skills.value,soul:soul.value,enabled:enabled.checked,primary:primary.checked},"已保存 Agent"))]);
-  }
-
-
   function notePage(n){
-    heading(n,"文档先保存在我的 Mac。只有我选中的版本才可用于团队回答。",strong("写知识",()=>noteForm(),"plus"));
+    heading(n,"文档先保存在我的 Mac。只有我选中的版本才可用于项目问答。",strong("写知识",()=>noteForm(),"plus"));
     listing(n,data.knowledge,a=>{
       const shared=data.grants.filter(g=>g.type==="share"&&g.active&&g.document===a.id);
       return el("article","item",el("div","idIcon",icon("note")),
         el("div","grow",row(el("h3","",a.title),shared.length?badge(shared.map(g=>g.recipient).join("、"),"on"):badge("仅自己")),
-        text(a.project+" · "+asDate(a.updated)+" · "+a.length+" 字")),
+        text((a.project||"未分组")+" · "+asDate(a.updated)+" · "+a.length+" 字")),
         row(action("查看",()=>openNote(a.id)),a.shareable?strong(shared.length?"管理共享":"共享",()=>manageNoteShares(a.id)):null));
     },"这个项目还没有知识",{projects:true,emptyAction:action("写第一份知识",()=>noteForm())});
     n.append(el("div","foot",icon("refresh"),action("重新索引本机 Markdown 文档",()=>change("index",{},"已更新知识索引"),null,"plain")));
@@ -443,12 +418,12 @@ window.broConsole=(()=>{
     const buttons=[];
     if(!doc.truncated&&doc.body.length<=12000)buttons.push(action("编辑",()=>noteForm(doc),"edit"));
     if(doc.shareable)buttons.push(strong(data.grants.some(g=>g.active&&g.document===id)?"管理共享":"共享给项目",()=>manageNoteShares(id),"grants"));
-    modal(doc.title,stack(row(badge(doc.project),doc.shareable?null:badge("仅本机")),
+    modal(doc.title,stack(row(badge(doc.project||"未分组"),doc.shareable?null:badge("仅本机")),
       text(doc.body,"pre"),doc.truncated?text("这里只显示前 48,000 字，完整内容请在布洛中查看。"):null),buttons,"关闭");
   }
   function noteForm(doc){
     const title=entry("给这份知识起个名字",doc?.title),body=area("粘贴一段工作说明或写下刚刚确认的结论",doc?.body,10,12000);
-    const p=select(data.projects.map(x=>[x.name,x.name]),doc?.project||pickProject());p.disabled=!!doc;
+    const p=select([["","未分组 · 仅本机"],...data.projects.map(x=>[x.name,x.name])],doc?.project??pickProject());p.disabled=!!doc;
     const save=()=>change("saveNote",{id:doc?.id,version:doc?.version,project:p.value,title:title.value,body:body.value},"已保存到个人知识库");
     const remove=()=>confirmation("删除这份本机文档？","依赖这份文档的授权会失效。已送达的答复仍保留。","确认删除",
       ()=>change("deleteNote",{id:doc.id,version:doc.version,confirmed:true},"已删除"),true);
@@ -466,23 +441,23 @@ window.broConsole=(()=>{
   }
   async function shareForm(id,previous){
     const doc=await get("note",id);
-    if(!doc.shareable)throw new Error("只能共享本人在团队项目中的知识。");
+    if(!doc.shareable)throw new Error("只能共享本人在协作项目中的知识。");
     const enabled=data.grants.filter(g=>g.id!==previous?.id&&g.active&&g.type==="share"&&g.document===id);
     const access=current(doc.project);
-    const options=others().filter(m=>(!access?.memberIDs||access.memberIDs.includes(m.id))&&!enabled.some(g=>g.member===m.id)).map(m=>[m.id,"只给 "+m.name]);
-    if(!enabled.length)options.unshift(["all","项目全组 · "+doc.project]);
+    const options=(access?.members||[]).filter(m=>!m.mine).filter(m=>(!access?.memberIDs||access.memberIDs.includes(m.id))&&!enabled.some(g=>g.member===m.id)).map(m=>[m.id,"只给 "+m.name]);
+    if(!enabled.length)options.unshift(["all","项目全员 · "+doc.project]);
     if(!options.length)throw new Error("所有当前成员都已获得单独共享。");
     if(previous&&!options.some(([v])=>v===previous.member))throw new Error("成员已变化，请刷新。");
     const p=select(options,previous?.member||"all");
     const old=previous?await get("share",previous.id):null;
     const excerpt=area("在这里保留想共享的原文段落",old?.answer??(doc.body.length<=12000?doc.body:""),7,12000);
-    const help=muted("全组包含以后经批准加入这个项目的成员。");
-    p.onchange=()=>{help.textContent=p.value==="all"?"全组包含以后经批准加入这个项目的成员。":"只有选中的这位同事提问时，AI 才能使用这段知识。"};
+    const help=muted("包括今后接受邀请加入这个项目的成员。");
+    p.onchange=()=>{help.textContent=p.value==="all"?"包括今后接受邀请加入这个项目的成员。":"只有选中的这位同事提问时，AI 才能使用这段知识。"};
     p.onchange();
     const confirmShare=async()=>{
-      if(enabled.some(g=>g.member==="all"))return error("这份资料已向全组共享。请先撤销原共享，再调整范围。");
+      if(enabled.some(g=>g.member==="all"))return error("这份资料已向全体成员共享。请先撤销原共享，再调整范围。");
       if(enabled.length&&(p.value==="all"||enabled.some(g=>g.member===p.value)))return error("这份资料已经向所选同事共享，请先撤销原共享。");
-      await change("share",{id,version:doc.version,member:p.value,excerpt:excerpt.value,previous:previous?.id},
+      await change("share",{...scopeOf(access),id,version:doc.version,member:p.value,excerpt:excerpt.value,previous:previous?.id},
         previous?"已更新共享范围。":"已共享选中的知识。");
     };
     modal("共享「"+doc.title+"」",stack(field("谁可以问",p),help,
@@ -492,42 +467,41 @@ window.broConsole=(()=>{
       [...(previous?[danger("撤销共享",()=>revoke(previous))]:[]),strong(previous?"保存共享":"确认共享",confirmShare,"grants")]);
   }
   const workNames={automatic:"AI 直接答",review:"我确认后发",manual:"我来回复"};
-  function policyForm(){
-    const policy=team().policy;
+  function policyForm(p){
+    const policy=p.policy;
     const work=select(Object.entries(workNames),policy.work);
     const limits=[["deny","不回答"],["ask","只转给我"]];
     const other=select(limits,policy.other),files=select(limits,policy.files),personal=select(limits,policy.personal);
     const scope=area("例如，负责练习系统的作答、提交与错题回顾。",policy.purpose,3,600);
-    modal(team().project+" · 回答范围",stack(
+    modal(p.name+" · 回答范围",stack(
       field("本项目的工作问题",work,"直接答可使用你主动共享的项目资料，不自动读取历史聊天。"),
-      field("项目职责 · 可不填",scope,"用一句话说明团队负责什么，帮助 AI 判断提问范围。"),
+      field("项目职责 · 可不填",scope,"用一句话说明项目负责什么，帮助 AI 判断提问范围。"),
       el("div","boundary",field("其他项目的事务",other),field("未共享的文件或文件夹",files),field("私人问题",personal)),
       text("「只转给我」仅让你手动决定是否回复，不会授权 AI 打开其他项目、文件或私人资料。"),
       muted("模型会先判断问题和已授权的目录，可能产生用量。判断不清时交给你，索取凭据或越权的请求不自动答。")),
-      [strong("保存范围",()=>change("policy",{...projectScope(),work:work.value,purpose:scope.value,other:other.value,files:files.value,
+      [strong("保存范围",()=>change("policy",{...scopeOf(p),work:work.value,purpose:scope.value,other:other.value,files:files.value,
         personal:personal.value},"已更新项目范围"))]);
   }
   function grantPage(n){
-    const t=team(),p=t.policy;
-    heading(n,"当前项目的同事可以讨论工作。由你决定回答方式和可用资料。",
-      t.project?strong("选择知识",()=>choose("knowledge","all",t.project),"plus"):null);
-    switchProject(n);
-    if(t.project){
-      const bar=el("section","policy",spread(lead(t.project,t.paused?"暂停接收中":workNames[p.work]+" · "+(mine().find(a=>a.primary)?.role||"主助手")),action("调整范围",policyForm,"settings")));
-      const reason=[["其他项目",p.other],["未共享文件",p.files],["个人隐私",p.personal]];
-      bar.append(el("div","policies",...reason.map(([x,v])=>spread(text(x),badge(v==="deny"?"不回答":"只转给我")))));
-      if(p.purpose)bar.append(text(p.purpose));
-      bar.append(toggle("接收团队提问",t.paused?"已暂停，保留有效共享。":"关闭后会停止待处理问题。",!t.paused,v=>
-        v?change("pause",{enabled:false}):confirmation("暂停接收提问？","正在进行的咨询会停止。","暂停接收",()=>change("pause",{enabled:true}))));
-      n.append(bar);
-    }else if(!t.id)n.append(el("div","nudge",lead("尚未加入团队","本机授权不会自动变成团队共享。"),action("前往团队",()=>choose("team"))));
-    tabs(n,[["all","团队共享"],["local","本机授权"],["old","已失效"]]);
-    const rows=data.grants.filter(g=>group==="old"?!g.active:g.active&&(group==="local"?g.type==="local":g.type!=="local"&&g.project===t.project));
+    heading(n,"查看已开放的个人信息与项目资料。撤销后，新的提问将无法使用它们。");
+    tabs(n,[["all","项目共享"],["personal","个人问答"],["local","本机授权"],["old","已失效"]]);
+    if(group==="personal"){
+      if(data.profile.ready)personalRows(n);
+      return;
+    }
+    if(group==="all"){
+      for(const p of data.projects.filter(p=>p.shared&&(!project||p.name===project))){
+        n.append(el("div","scope-line",lead(p.name,workNames[p.policy.work]+(p.autoConsult?" · 允许自动咨询":" · 仅点名咨询")),
+          action("回答范围",()=>policyForm(p),"settings")));
+      }
+      n.append(spread(el("h2","list-heading","共享资料"),action("选择知识",()=>choose("knowledge","all",project),"knowledge")));
+    }
+    const rows=data.grants.filter(g=>group==="old"?!g.active:g.active&&(group==="local"?g.type==="local":g.type!=="local"));
     listing(n,rows,g=>el("article","item",el("div","idIcon",icon("grants")),el("div","grow",
        row(el("h3","",g.title),badge(g.type==="share"?"知识":g.type==="rule"?"旧版授权":"本机")),
        text(g.project+" · "+g.recipient+" · "+(g.active?g.level:g.reason||"已失效"))),
        row(action("详情",()=>grantDetail(g)),g.active?danger("撤销",()=>revoke(g)):null)),
-       group==="all"?"目前没有共享知识":group==="local"?"没有本机授权":"暂无失效记录",{projects:group!=="all"});
+       group==="all"?"目前没有共享知识":group==="local"?"没有本机授权":"暂无失效记录",{projects:true});
   }
   function revoke(g){
     const op={local:"revokeLocal",rule:"revokeRule",share:"revokeShare"}[g.type];
@@ -551,7 +525,7 @@ window.broConsole=(()=>{
     listing(n,rows,a=>{
       const incoming=a.direction==="in";
       const top=row(el("h3","",a.person),badge(incoming?"问我":"我问的",incoming?"on":""),el("span","muted",asDate(a.date)));
-      const line=[a.project,a.status,incoming?(a.read?"用过资料 · "+a.source:"未用正文"):a.method].filter(Boolean).join(" · ");
+      const line=[a.project||"联系人直问",a.status,incoming?(a.read?"用过资料 · "+a.source:"未用正文"):a.method].filter(Boolean).join(" · ");
       return el("article","item",avatar(a.person,a.id),el("div","grow",top,text(a.question,"log-title"),muted(line)),
         a.pending?strong("回复",()=>openRecord(a)):action("详情",()=>openRecord(a)));
     },group==="pending"?"暂时没有待回复的问题":"暂无读取记录",{projects:true});
@@ -562,12 +536,12 @@ window.broConsole=(()=>{
   }
   async function openRecord(a){
     const v=await get(a.direction,a.id),incoming=a.direction==="in";
-    const body=stack(row(badge(v.project),badge(v.status),muted(asDate(a.date))),info(incoming?"收到的问题":"发出的问题",v.question));
+    const body=stack(row(badge(v.project||"联系人直问"),badge(v.status),muted(asDate(a.date))),info(incoming?"收到的问题":"发出的问题",v.question));
     if(incoming){
       if(v.scope)body.append(info("范围判断",v.scope));
       if(v.catalog?.length)body.append(el("details","source",el("summary","",icon("arrow"),"模型可见的目录标题 · "+v.catalog.length),text(v.catalog.join("\n"),"pre")));
       body.append(v.material?el("details","source",el("summary","",icon("arrow"),"本次使用的正文 · "+v.source),text(v.material,"pre")):
-        text("本次未使用知识正文。"));
+        v.source?info("本次使用的资料",v.source):text("本次未使用知识正文。"));
       if(!v.usedModel)body.append(muted("未向模型发送问题。"));
     }else if(v.remote){
       body.append(text("同事的具体阅读范围由他在自己的设备上查看。"));
@@ -589,37 +563,25 @@ window.broConsole=(()=>{
     }else modal((incoming?"来自 ":"发给 ")+v.person,body,[],"关闭");
   }
   function settingsPage(n){
-    const t=team();
-    heading(n,"本机个人设置和团队连接。");
-    switchProject(n);
-    if(t.id){
-      n.append(el("section","policy",spread(lead(t.me,t.name+" · "+t.project+" · "+(t.admin?"管理员":"成员")),
-        badge(t.connected?"在线":"离线",t.connected?"on":"")),t.admin?muted("本机托管 · "+t.endpoint):null,
-        spread(lead("我的布洛",t.broName||t.me+"的布洛"),action("改名",()=>nameForm(t),"edit")),
-        t.admin?spread(lead("附近可见",visibilityLabels[t.visibility||"invitation"]),action("更改可见范围",()=>visibilityForm(t))):null,
-        t.project?toggle("允许我的 AI 主动咨询团队","只发送当前项目的独立问题。关闭后须明确点名。",t.autoConsult,
-          v=>v?confirmation("允许自动咨询？","模型可以向这个项目中的可用助手发送独立子问题。你可以在读取记录核对。","允许",()=>change("auto",{...projectScope(),enabled:true})):change("auto",{...projectScope(),enabled:false})):null,
-        toggle(t.admin?"托管团队服务":"连接团队",t.admin?"停止服务会让全组断开，保留成员和配对。":"断开后暂停提问与回答。",t.connected||t.busy,
-          v=>v?change("network",{enabled:true}):confirmation(t.admin?"停止全组服务？":"断开连接？","未送达的咨询会取消。","确定",()=>change("network",{enabled:false}),true)),
-        t.project?spread(lead("我能回答的范围",t.project+" · 项目资料、私人内容和其他项目。"),action("设置范围",policyForm)):null));
-      if(t.admin&&others().length){
-        n.append(el("h2","section-title","成员管理"));
-        for(const m of others())n.append(el("div","item",avatar(m.name,m.id),lead(m.name,m.online?"在线":"离线"),
-          danger("从团队移除",()=>confirmation("从团队移除 "+m.name+"？","将移出全部项目。旧配对将失效，再次加入需要新邀请。","从团队移除",()=>change("remove",{id:m.id,confirmed:true}),true))));
-      }
-    }else n.append(el("div","item",lead("还没有连接团队","加入团队后可以调整项目范围。"),action("前往团队",()=>choose("team"))));
-    n.append(el("h2","section-title","这台 Mac"),
-      el("div","item",lead("允许 Codex 连接","已记住本机授权。关闭后停止插件咨询，团队连接单独保留。"),
-      action("关闭连接",()=>confirmation("关闭 Codex 连接？","再次使用时，需要重新确认。","关闭连接",()=>change("disconnect")))),
-      el("div","item",lead("布洛","版本 %%VERSION%% · 本机工作区"),action("打开客户端",()=>openNative("team"),"open")));
-    if(t.id){
-      const label=t.admin?"解散团队":"退出团队";
-      n.append(danger(label,()=>{
-        const value=entry("输入完整团队名称");
-        modal(label,stack(text((t.admin?"全组成员的配对都会失效。":"将移除本机配对。")+"已发出的内容无法收回。"),
-          field("输入「"+t.name+"」确认",value)),[danger("确认"+label,()=>change("leave",{id:t.id,confirmation:value.value},"已处理",()=>choose("team")))]);
-      }));
+    const t=data.profile, u=data.update;
+    heading(n,"管理本机连接和版本更新。");
+    if(t.ready)n.append(el("section","policy",
+      spread(lead(t.name,t.broName+" · "+t.provider),action("修改名片",profileForm,"edit")),
+      toggle("局域网连接","断开会停止咨询。已有联系人和项目继续保留在本机。",t.running,
+        v=>v?change("network",{enabled:true}):confirmation("断开局域网连接？","你创建的项目也会暂时离线。","断开",()=>change("network",{enabled:false}),true)),
+      visibilitySwitch(),receiveSwitch()));
+    if(u){
+      const auto=toggle("自动检查并安装","布洛运行时每 6 小时检查一次。签名和安装包校验通过后，空闲时一并更新客户端及已安装的 Codex 插件。",u.automatic,
+        on=>change("update",{kind:"automatic",enabled:on},on?"已开启自动更新":"已关闭自动更新"));
+      const checkNow=action("检查更新",()=>change("update",{kind:"check"}),"refresh");
+      const install=strong("安装更新",()=>change("update",{kind:"install"}));
+      checkNow.disabled=install.disabled=!u.supported||u.busy;
+      auto.querySelector("button").disabled=!u.supported;
+      n.append(el("section","policy",spread(lead("版本更新","布洛 "+u.current+(u.latest?" · 最新 "+u.latest:"")),row(checkNow,u.ready?install:null)),
+        text(u.status),u.checked?muted("上次检查 · "+asDate(u.checked)):null,auto));
     }
+    n.append(el("div","item",lead("允许 Codex 连接","关闭后会停止插件咨询。下次连接需重新确认。"),
+      action("关闭连接",()=>confirmation("关闭 Codex 连接？","已有的项目、联系人和资料都会保留。","关闭连接",()=>change("disconnect")))));
   }
   const isBusy=()=>!!dialog||saving||connecting||!!document.activeElement?.matches("input,select,textarea");
   return {page,connect,before,reset,busy:isBusy,watch:()=>data?.managed&&!isBusy()&&

@@ -60,6 +60,11 @@ final class LANHost: NSObject, NetServiceDelegate {
         pin = identity.pin
     }
 
+    init(identity: LANIdentity) {
+        self.identity = identity
+        pin = identity.pin
+    }
+
     func start(name: String, port: UInt16 = 0, loopbackOnly: Bool = false) throws {
         guard listener == nil else { throw LANError("团队服务已启动。") }
         let service = name.trimmingCharacters(in: .whitespacesAndNewlines)

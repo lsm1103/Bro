@@ -45,15 +45,15 @@ struct DeskComposer: View {
                 DeskPromptEditor(draft: draft, mention: $mention,
                                  isFocused: $focused, focusTicket: focusTicket,
                                  placeholder: model.messages.isEmpty
-                                     ? "描述你的问题，输入 @ 指定同事或角色"
-                                     : "继续跟进，输入 @ 指定同事或角色",
+                                     ? "描述你的问题，输入 @ 指定联系人或项目成员"
+                                     : "继续跟进，输入 @ 指定联系人或项目成员",
                                  shortcut: { command in
                                      model.session.id == sessionID ? handle(command) : true
                                  })
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, 4)
                 HStack(spacing: 3) {
-                    DeskIconButton(name: "at", hint: "指定本轮角色", size: 17) {
+                    DeskIconButton(name: "at", hint: "本轮问谁", size: 17) {
                         mention = nil
                         showRoles = true
                     }
@@ -78,7 +78,7 @@ struct DeskComposer: View {
                     .help(model.mode.detail)
                     .popover(isPresented: $showModes, arrowEdge: .top) { modeMenu }
                     if needsTarget {
-                        Button(model.mode == .direct ? "选择角色" : "选择至少两位") {
+                        Button(model.mode == .direct ? "选择提问对象" : "选择至少两位") {
                             showRoles = true
                         }
                         .font(.system(size: 12))
@@ -109,10 +109,13 @@ struct DeskComposer: View {
             }
             .zIndex(1)
             HStack(spacing: 10) {
-                Button { model.page = .grants } label: {
+                Button {
+                    model.memberProject = model.session.project
+                    model.page = .grants
+                } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "checkmark.shield").font(.system(size: 13))
-                        Text(model.grantSummary).lineLimit(1)
+                        Text(model.isDemo ? model.grantSummary : model.session.project.isEmpty ? "个人资料权限" : "项目共享授权").lineLimit(1)
                     }
                     .font(.system(size: 12))
                     .foregroundStyle(DeskPalette.soft)
@@ -121,12 +124,12 @@ struct DeskComposer: View {
                 .buttonStyle(DeskButtonStyle())
                 .help("查看共享授权")
                 Spacer(minLength: 0)
-                Label(model.session.project.isEmpty ? "尚未选择项目" : model.session.project, systemImage: "folder")
+                Label(model.session.project.isEmpty ? "不指定项目" : model.session.project, systemImage: model.session.project.isEmpty ? "bubble.left.and.bubble.right" : "folder")
                     .font(.system(size: 12))
                     .foregroundStyle(DeskPalette.dim)
                     .lineLimit(1)
                     .padding(.trailing, 6)
-                    .help(model.session.project)
+                    .help(model.session.project.isEmpty ? "未限定项目，按本轮问题判断范围" : model.session.project)
             }
         }
         .frame(maxWidth: 780)
@@ -150,7 +153,7 @@ struct DeskComposer: View {
                         Button { model.toggleTarget(agent.id) } label: {
                             HStack(spacing: 5) {
                                 DeskAvatar(agent: agent, size: 18)
-                                Text(agent.label).font(.system(size: 12)).lineLimit(1)
+                                Text(agent.isMine ? "我的布洛" : agent.name).font(.system(size: 12)).lineLimit(1)
                                 Image(systemName: "xmark").font(.system(size: 9, weight: .medium))
                             }
                             .foregroundStyle(DeskPalette.soft)
@@ -224,15 +227,15 @@ struct DeskComposer: View {
         let people = candidates
         return VStack(alignment: .leading, spacing: 3) {
             HStack {
-                Text("指定本轮角色").font(.system(size: 12)).foregroundStyle(DeskPalette.soft)
+                Text("本轮问谁").font(.system(size: 12)).foregroundStyle(DeskPalette.soft)
                 Spacer()
-                DeskIconButton(name: "xmark", hint: "关闭角色选择", size: 11, side: 21) {
+                DeskIconButton(name: "xmark", hint: "关闭选择", size: 11, side: 21) {
                     mention = nil
                 }
             }
             .padding(.horizontal, 8).frame(height: 25)
             if people.isEmpty {
-                Text("没有匹配的可用角色")
+                Text("没有匹配的联系人或项目成员")
                     .font(.system(size: 13)).foregroundStyle(.secondary)
                     .padding(.horizontal, 8).frame(height: 36)
             } else {
@@ -244,7 +247,7 @@ struct DeskComposer: View {
                                 Button { choose(person) } label: {
                                     HStack(spacing: 9) {
                                         DeskAvatar(agent: person, size: 23)
-                                        Text(person.label).font(.system(size: 13)).lineLimit(1)
+                                        Text(person.isMine ? "我的布洛" : person.label).font(.system(size: 13)).lineLimit(1)
                                         if person.isRemote { Text("局域网").font(.caption2).foregroundStyle(DeskPalette.success) }
                                         Spacer()
                                         Text(picked ? "已选择" : "加入本轮")

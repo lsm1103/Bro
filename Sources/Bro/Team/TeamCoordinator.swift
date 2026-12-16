@@ -106,7 +106,7 @@ final class TeamCoordinator: ObservableObject {
             local = try model.store.get(TeamLocalState.self, from: .settings, id: TeamLocalState.key)
             if let local {
                 members = fallbackMembers(local)
-                if local.resume { start() } else { status = "已停止" }
+                if local.resume && !model.usesBro { start() } else { status = "已停止" }
             }
         } catch { storageFailed = true; issue = "团队设置读取失败。请检查个人工作区，原有设置未更改。" }
     }
@@ -210,7 +210,7 @@ final class TeamCoordinator: ObservableObject {
         applicantConfirmed = false
         busy = false
         connected = false
-        desk.cancelAll()
+        if model?.usesBro != true { desk.cancelAll() }
         for id in Array(waiting.keys) { resolve(id, reply: .init(status: .unavailable)) }
         members = members.map { var value = $0; value.online = false; return value }
         model?.objectWillChange.send()
@@ -290,6 +290,13 @@ final class TeamCoordinator: ObservableObject {
     }
 
     var publishedDirectory: [TeamRole] {
+        if let model, model.usesBro {
+            var marker = TeamRole.contact
+            marker.transfer = model.bro.network.card
+            marker.broName = local?.broName
+            marker.allowsProjectAI = false
+            return [marker]
+        }
         let roles = ownRoles
         var contact = TeamRole.contact
         contact.broName = local?.broName
@@ -328,6 +335,7 @@ final class TeamCoordinator: ObservableObject {
     }
 
     func refreshRoles() {
+        if model?.usesBro == true { desk.revalidate(); return }
         guard let local, let model else { return }
         for group in projects {
             let old = local.preferences(for: group).publications

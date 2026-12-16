@@ -27,6 +27,7 @@ if [[ "$configuration" == "debug" ]]; then
   plutil -remove CFBundleURLTypes "$app/Contents/Info.plist"
 fi
 cp "$stage/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
+cp Scripts/install-update.py "$app/Contents/Resources/install-update.py"
 cp "$binary" "$app/Contents/MacOS/Bro"
 if [[ "$configuration" == "release" ]]; then
   # 去掉符号表内的开发者目录。保留 Swift 构建目录的原始文件，便于本地排查。

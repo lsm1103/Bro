@@ -3,6 +3,8 @@ import SwiftUI
 
 struct DeskSidebar: View {
     @EnvironmentObject private var model: WorkspaceModel
+    @ObservedObject var bro: BroDirectory
+    @ObservedObject var desk: TeamAnswerDesk
     @Binding var editing: DeskEdit?
     @State private var collapsed: Set<String> = []
     @State private var hoveredSession: String?
@@ -19,23 +21,28 @@ struct DeskSidebar: View {
 
             VStack(spacing: 1) {
                 navButton("新建会话", icon: "square.and.pencil", shortcut: "⌘N") {
-                    model.newSession()
+                    model.newSession(project: model.isDemo ? nil : "")
                 }
                 navButton("搜索会话", icon: "magnifyingglass", shortcut: "⌘F") {
                     model.searchVisible = true
                 }
-                navButton("布洛", icon: "bubble.left.and.bubble.right", selected: model.page != .chat && model.page != .team) {
-                    if model.page == .team { model.page = .agents } else { model.openWorkspace() }
+                Rectangle().fill(DeskPalette.divider).frame(height: 1).padding(.horizontal, 9).padding(.vertical, 7)
+                navButton("联系人", icon: "person.2", selected: model.page == .team,
+                          count: bro.network.requests.filter { !$0.confirmed }.count) { model.page = .team }
+                navButton("我的项目", icon: "folder", selected: model.page == .projects,
+                          count: bro.network.invitations.filter(\.incoming).count) {
+                    model.memberProject = nil
+                    model.page = .projects
                 }
-                if model.isDemo {
-                    navButton("局域网团队", icon: "person.2", selected: model.page == .team) { model.page = .team }
-                } else {
-                    TeamSidebarLink(team: model.team, desk: model.team.desk)
+                navButton("知识库", icon: "book", selected: model.page == .knowledge) { model.page = .knowledge }
+                navButton("共享授权", icon: "checkmark.shield", selected: model.page == .grants) { model.page = .grants }
+                navButton("读取记录", icon: "clock.arrow.circlepath", selected: model.page == .audit, count: desk.pendingCount) {
+                    model.page = .audit
                 }
             }
 
             HStack(spacing: 4) {
-                Text("项目")
+                Text("会话")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(DeskPalette.dim)
                 Spacer()
@@ -52,6 +59,26 @@ struct DeskSidebar: View {
                 ScrollViewReader { reader in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 1) {
+                            if let recent = byProject[""], !recent.isEmpty {
+                                Button {
+                                    if collapsed.contains("") { collapsed.remove("") } else { collapsed.insert("") }
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "bubble.left.and.bubble.right").frame(width: 17)
+                                        Text("直接对话")
+                                        Spacer()
+                                        if collapsed.contains("") { Image(systemName: "chevron.right").font(.caption2) }
+                                    }
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(DeskPalette.soft)
+                                    .padding(.horizontal, 9).frame(height: 30)
+                                }.buttonStyle(DeskButtonStyle()).id("")
+                                if !collapsed.contains("") {
+                                    ForEach(recent) { chat in thread(chat, now: clock.date).id(chat.id) }
+                                }
+                                Rectangle().fill(DeskPalette.divider).frame(height: 1)
+                                    .padding(.horizontal, 9).padding(.vertical, 7)
+                            }
                             ForEach(model.projects, id: \.self) { name in
                                 project(name)
                                     .id(name)
@@ -74,32 +101,24 @@ struct DeskSidebar: View {
             }
 
             Rectangle().fill(DeskPalette.divider).frame(height: 1)
-            Button { model.showSettings() } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: "person.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(DeskPalette.soft)
-                        .frame(width: 30, height: 30)
-                        .background(DeskPalette.selected, in: Circle())
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(model.primary.name)
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(model.isDemo ? "本机演示 · 配置接入" : "本机工作区 · ACP")
-                            .font(.system(size: 11))
-                            .foregroundStyle(model.isDemo ? DeskPalette.warm : DeskPalette.dim)
-                    }
-                    .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 14))
-                        .foregroundStyle(DeskPalette.soft)
+            HStack(spacing: 4) {
+                Button { model.page = .agents } label: {
+                    HStack(spacing: 10) {
+                        BroAvatar(name: model.isDemo || !bro.ready ? "布" : bro.name,
+                                  online: !model.isDemo && bro.ready ? bro.network.running : nil, size: 30, mine: true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("我的布洛").font(.system(size: 13, weight: .semibold))
+                            Text(model.isDemo ? "离线演示" : bro.ready ? bro.broName : "设置名字")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(model.isDemo ? DeskPalette.warm : DeskPalette.dim)
+                        }.lineLimit(1)
+                        Spacer(minLength: 3)
+                    }.padding(.horizontal, 8).frame(height: 48)
                 }
-                .padding(.horizontal, 8)
-                .frame(height: 48)
-            }
-            .buttonStyle(DeskButtonStyle())
-            .padding(.top, 6)
-            .help(model.isDemo ? "当前为本机演示。点此配置 ACP 智能体。" : "工作身份与设置  ⌘,")
+                .buttonStyle(DeskButtonStyle(selected: model.page == .agents))
+                .help("查看个人资料、授权和软件更新")
+                DeskIconButton(name: "slider.horizontal.3", hint: "工作区设置  ⌘,") { model.showSettings() }
+            }.padding(.top, 6)
         }
         .padding(.horizontal, 10)
         .padding(.bottom, 9)
@@ -110,7 +129,7 @@ struct DeskSidebar: View {
     }
 
     private func navButton(_ title: String, icon: String, selected: Bool = false,
-                           shortcut: String? = nil, action: @escaping () -> Void) -> some View {
+                           shortcut: String? = nil, count: Int = 0, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: icon)
@@ -118,17 +137,24 @@ struct DeskSidebar: View {
                     .frame(width: 18)
                 Text(title).font(.system(size: 14))
                 Spacer(minLength: 0)
+                if count > 0 {
+                    Text("\(count)").monospacedDigit().font(.system(size: 11, weight: .semibold))
+                        .padding(.horizontal, 6).frame(height: 18)
+                        .background(DeskPalette.amber.0, in: Capsule()).foregroundStyle(DeskPalette.amber.1)
+                        .accessibilityLabel("\(count) 项待处理")
+                }
             }
             .padding(.horizontal, 10)
             .frame(height: 34)
         }
         .buttonStyle(DeskButtonStyle(selected: selected))
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .help(shortcut.map { "\(title)  \($0)" } ?? title)
     }
 
     private func project(_ name: String) -> some View {
         let folded = collapsed.contains(name)
-        let linked = model.team.project(name) != nil
+        let linked = bro.project(named: name) != nil
         return HStack(spacing: 2) {
             Button {
                 if folded { collapsed.remove(name) } else { collapsed.insert(name) }
@@ -176,8 +202,17 @@ struct DeskSidebar: View {
             Button {
                 model.openMembers(for: name)
             } label: {
-                Label(model.team.settings == nil ? "邀请同事…" : model.team.settings?.isHost != true ? "查看项目成员…" :
-                        model.team.project(name) != nil ? "管理项目成员…" : "添加项目成员…", systemImage: "person.badge.plus")
+                if let p = bro.project(named: name) {
+                    Label(p.mine ? "管理项目成员…" : "查看项目成员…", systemImage: "person.2")
+                } else {
+                    Label("邀请联系人…", systemImage: "person.badge.plus")
+                }
+            }
+            if bro.project(named: name) != nil {
+                Button {
+                    model.memberProject = name
+                    model.page = .grants
+                } label: { Label("项目授权…", systemImage: "checkmark.shield") }
             }
         }
         Divider()
@@ -307,6 +342,10 @@ struct DeskEditSheet: View {
         if case .project = request { return model.projects.contains(value) }
         return false
     }
+    private var invalidName: Bool {
+        if case .project = request, !value.isEmpty { return !TeamCheck.line(value, max: 48) }
+        return false
+    }
     private var archiveTarget: ChatSession? {
         if case .archive(let session) = request { return session }
         return nil
@@ -328,7 +367,9 @@ struct DeskEditSheet: View {
                     .focused($focused)
                     .controlSize(.large)
                     .onSubmit(commit)
-                if duplicate {
+                if invalidName {
+                    Text("项目名最多 48 个字，请使用单行文字。").foregroundStyle(DeskPalette.warm)
+                } else if duplicate {
                     Text("这个项目已经存在。").foregroundStyle(DeskPalette.warm)
                 }
             }
@@ -343,7 +384,7 @@ struct DeskEditSheet: View {
                 } else {
                     Button(archiveTarget == nil ? "确定" : "归档", action: commit)
                         .keyboardShortcut(.defaultAction)
-                        .disabled(archiveTarget == nil && (value.isEmpty || duplicate))
+                        .disabled(archiveTarget == nil && (value.isEmpty || invalidName || duplicate))
                 }
             }
         }
@@ -356,7 +397,7 @@ struct DeskEditSheet: View {
     }
 
     private var linkedProject: String? {
-        if case .deleteProject(let name) = request, model.team.project(name) != nil { return name }
+        if case .deleteProject(let name) = request, model.bro.protects(name) { return name }
         return nil
     }
 
@@ -371,8 +412,11 @@ struct DeskEditSheet: View {
 
     private var deletionDetail: String? {
         if let name = linkedProject {
-            let action = model.team.settings?.isHost == true ? "停止项目协作" : "退出项目"
-            return "「\(name)」仍在协作。请先在项目成员页\(action)，再删除本机项目。团队和其他项目不受影响。"
+            guard let project = model.bro.project(named: name) else {
+                return "「\(name)」正在等待同步。为了保留原成员和授权，暂时不能删除。"
+            }
+            let action = project.mine ? "停止项目协作" : "退出项目"
+            return "「\(name)」仍在协作。请先在项目成员页\(action)，再删除本机项目。联系人和其他项目不受影响。"
         }
         if deletionBlocked { return "会话仍在运行，或内容已经更新。请先结束回复，重新打开菜单确认。" }
         switch request {
@@ -394,7 +438,7 @@ struct DeskEditSheet: View {
     private func commit() {
         if deletionDetail != nil {
             guard !deletionBlocked, linkedProject == nil else { return }
-        } else if archiveTarget == nil && (value.isEmpty || duplicate) { return }
+        } else if archiveTarget == nil && (value.isEmpty || invalidName || duplicate) { return }
         switch request {
         case .rename(let session): model.renameSession(session.id, to: value)
         case .archive(let session): model.archiveSession(session.id)
@@ -402,7 +446,12 @@ struct DeskEditSheet: View {
         case .deleteProject(let name): model.deleteProject(name)
         case .clear(let name): model.clearEmptySessions(in: name)
         case .project(let current):
+            let fromProjects = model.page == .projects
             if current { model.setProject(value) } else { model.newSession(project: value) }
+            if fromProjects && model.projects.contains(value) {
+                model.memberProject = value
+                model.page = .projects
+            }
         }
         dismiss()
     }
@@ -449,7 +498,7 @@ struct DeskSearchSheet: View {
                                             .foregroundStyle(.secondary)
                                         Text(item.displayTitle).lineLimit(1)
                                         Spacer()
-                                        Text(item.project)
+                                        Text(item.project.isEmpty ? "直接对话" : item.project)
                                             .font(.system(size: 12))
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)

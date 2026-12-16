@@ -70,7 +70,7 @@ class Handler(BaseHTTPRequestHandler):
             target = None
             if self.path == "/open":
                 target = args.get("page")
-                allowed = ["chat"] if page.view != "workspace" else ["agents","team","knowledge","grants","audit"]
+                allowed = ["chat"] if page.view != "workspace" else ["agents","team","projects","knowledge","grants","audit"]
                 if target not in allowed:
                     return self.finish_response(403)
             data = page.read(target)

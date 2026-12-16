@@ -1,335 +1,263 @@
 import SwiftUI
 import BroACP
 
-struct AgentsView: View {
+struct MyBroView: View {
     @EnvironmentObject private var model: WorkspaceModel
-    @State private var selection: String?
-    @State private var disabling: AgentProfile?
-
-    private var roles: [AgentProfile] {
-        model.agents.filter(\.isMine)
-    }
-
-    private var selected: AgentProfile {
-        roles.first { $0.id == selection } ?? model.primary
+    @ObservedObject var bro: BroDirectory
+    @State private var editing = false
+    @State private var prompt: Prompt?
+    private enum Prompt: String, Identifiable {
+        case disconnect, pause
+        var id: String { rawValue }
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                Text("你有 \(roles.count) 个角色。主 Agent 会接收问题，按需咨询其他角色并整理结论。")
-                    .font(.system(size: 13)).foregroundStyle(DeskPalette.soft)
-                roleTabs
-                profile(selected)
-                context(selected)
-                LocalAgentHint()
-            }
-            .frame(maxWidth: 760, alignment: .leading)
-            .padding(.horizontal, 28).padding(.top, 22).padding(.bottom, 34)
-            .frame(maxWidth: .infinity)
-        }
-        .onChange(of: roles.map(\.id)) { old, updated in
-            if let added = updated.first(where: { !old.contains($0) }) { selection = added }
-        }
-        .alert("停用这个角色？", isPresented: Binding(
-            get: { disabling != nil }, set: { if !$0 { disabling = nil } }
-        ), presenting: disabling) { agent in
-            Button("停用并撤销授权", role: .destructive) { changeState(agent) }
-            Button("取消", role: .cancel) {}
-        } message: { agent in
-            Text("「\(agent.role)」将退出当前参与的会话。如已在团队发布，还会同时下架。相关授权将撤销，已发出的内容无法收回。")
-        }
-    }
-
-    private var roleTabs: some View {
-        ScrollViewReader { scroll in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
-                    ForEach(roles) { role in
-                        let active = selected.id == role.id
-                        Button { selection = role.id } label: {
-                            HStack(spacing: 5) {
-                                Text(role.role).lineLimit(1).frame(maxWidth: 220).help(role.role)
-                                if !role.enabled {
-                                    Image(systemName: "pause.circle").font(.system(size: 11))
-                                }
-                            }
-                            .font(.system(size: 13, weight: active ? .semibold : .regular))
-                            .foregroundStyle(active ? DeskPalette.ink : DeskPalette.soft)
-                            .padding(.horizontal, 12).frame(height: 31)
-                        }
-                        .buttonStyle(DeskButtonStyle(selected: active))
-                        .accessibilityAddTraits(active ? .isSelected : [])
-                        .id(role.id)
-                    }
-                }
-            }
-            .onChange(of: selected.id, initial: true) { _, id in scroll.scrollTo(id) }
-        }
-    }
-
-    private func profile(_ role: AgentProfile) -> some View {
-        let primary = role.id == model.primary.id
-        return VStack(alignment: .leading, spacing: 17) {
-            HStack(spacing: 11) {
-                DeskAvatar(agent: role, size: 38)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 7) {
-                        Text(role.role).font(.system(size: 16, weight: .semibold)).lineLimit(1).help(role.role)
-                        if primary { RoleBadge("主 Agent") }
-                        if !role.enabled { RoleBadge("已停用") }
-                    }
-                    Text(availability(role))
-                        .font(.system(size: 12)).foregroundStyle(DeskPalette.dim)
-                }
-                Spacer(minLength: 8)
-                if !primary {
-                    Toggle("启用", isOn: Binding(
-                        get: { role.enabled },
-                        set: { _ in
-                            if role.enabled && (model.team.ownRoles.contains(where: { $0.id == role.id }) ||
-                                model.grants.contains(where: { $0.active && $0.recipientID == role.id })) {
-                                disabling = role
-                            } else {
-                                changeState(role)
-                            }
-                        }
-                    ))
-                    .disabled(!model.tasks.isEmpty)
-                    .toggleStyle(.switch).controlSize(.small)
-                    .help(model.tasks.isEmpty ? "启用或停用这个角色" : "请等所有回复结束后再修改")
-                }
-                Button("编辑") { model.panel = .agent(role) }
-            }
-            .foregroundStyle(DeskPalette.ink)
-            Rectangle().fill(DeskPalette.divider).frame(height: 1)
-            AgentDetailRow("擅长", role.summary, fallback: "暂未填写，可在编辑中补充职责")
-            AgentDetailRow("工作原则", role.soul, fallback: "沿用智能体的默认工作方式")
-            AgentDetailRow("能力", role.skills.joined(separator: "、"), fallback: "暂未添加能力标签")
-            AgentDetailRow("工作目录", role.configuration.workingDirectory ?? "", fallback: "每次调用使用独立的临时目录")
-            HStack(spacing: 12) {
-                if !primary && role.enabled {
-                    Button("设为主 Agent") { model.saveAgent(role, asPrimary: true) }
-                        .disabled(!model.tasks.isEmpty)
-                        .help("主 Agent 负责所有会话的自主咨询和讨论汇总")
-                }
-                Spacer()
-                Button { model.inviteToCurrent(role) } label: {
-                    Label("在当前会话中提问", systemImage: "at")
-                }
-                .disabled(!role.enabled)
-            }
-        }
-    }
-
-    private func context(_ role: AgentProfile) -> some View {
-        let current = model.grants.filter {
-            $0.active && $0.recipientID == role.id && $0.project == model.session.project
-        }
-        return VStack(alignment: .leading, spacing: 11) {
-            Rectangle().fill(DeskPalette.divider).frame(height: 1).padding(.bottom, 5)
-            HStack {
-                Text("本机工作上下文").font(.system(size: 14, weight: .semibold)).foregroundStyle(DeskPalette.ink)
-                Spacer()
-                Button("读取记录") { model.page = .audit }
-                Button("管理共享授权") { model.page = .grants }
-            }
-            Text(current.isEmpty
-                 ? "在「\(model.session.project)」中，这个角色没有额外授权的资料。"
-                 : "在「\(model.session.project)」中，这个角色可按授权条件读取 \(current.count) 段资料。")
-                .font(.system(size: 13)).foregroundStyle(DeskPalette.soft)
-            ForEach(current.prefix(4)) { grant in
-                HStack(spacing: 8) {
-                    Image(systemName: grant.source.kind == .document ? "book" : "bubble.left")
-                    Text(grant.source.title).lineLimit(1)
-                    Text(grant.disclosure).foregroundStyle(DeskPalette.dim)
-                }
-                .font(.system(size: 12)).foregroundStyle(DeskPalette.soft)
-            }
-        }
-    }
-
-    private func changeState(_ role: AgentProfile) {
-        var copy = role
-        copy.enabled.toggle()
-        model.saveAgent(copy, asPrimary: false)
-    }
-
-    private func availability(_ role: AgentProfile) -> String {
-        let engine = role.provider.displayName
-        if model.isDemo { return "\(engine) · 离线演示" }
-        let found = ACPClient.resolvedExecutable(for: role.configuration) != nil
-        return engine + (found ? " · 已找到程序" : " · 未找到 ACP 程序")
-    }
-}
-
-private struct AgentDetailRow: View {
-    let title: String
-    let value: String
-    let fallback: String
-
-    init(_ title: String, _ value: String, fallback: String) {
-        self.title = title
-        self.value = value
-        self.fallback = fallback
-    }
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Text(title).foregroundStyle(DeskPalette.dim).frame(width: 76, alignment: .leading)
-            Text(value.trimmed.isEmpty ? fallback : value)
-                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                .foregroundStyle(value.trimmed.isEmpty ? DeskPalette.soft : DeskPalette.ink)
-        }
-        .font(.system(size: 13)).lineSpacing(4)
-    }
-}
-
-struct LocalMembersView: View {
-    @EnvironmentObject private var model: WorkspaceModel
-    @State private var search = ""
-
-    private struct Entry: Identifiable {
-        let person: Person
-        let roles: [AgentProfile]
-        var id: String { person.id }
-    }
-
-    private var matches: [Entry] {
-        let query = search.trimmed
-        let groups = Dictionary(grouping: model.agents, by: \.personID)
-        return model.people.filter { !$0.isMine }.compactMap { person in
-            let byName = query.isEmpty || person.name.localizedCaseInsensitiveContains(query)
-            let results = (groups[person.id] ?? []).filter { role in
-                byName || ([role.role, role.summary, role.provider.displayName] + role.skills).contains {
-                    $0.localizedCaseInsensitiveContains(query)
-                }
-            }
-            return results.isEmpty && !byName ? nil : Entry(person: person, roles: results)
-        }
-    }
-
-    var body: some View {
-        let visible = matches
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if model.isDemo { TeamDemoNotice() }
-                HStack(spacing: 12) {
-                    Text(model.isDemo ? "本机示例成员" : "本机成员")
-                        .font(.system(size: 15, weight: .semibold)).foregroundStyle(DeskPalette.ink)
-                    Spacer()
-                    Button { model.panel = .person } label: {
-                        Label("添加本机成员", systemImage: "plus")
-                    }
-                }
-                Text("这些角色运行在你的 Mac 上。添加本机成员不会向同事发送邀请。")
-                    .font(.system(size: 12)).foregroundStyle(DeskPalette.soft)
-                DeskLibrarySearch(placeholder: "查找成员、角色或擅长的工作", text: $search)
-                if visible.isEmpty {
-                    empty
+        BroPageBody {
+            if model.isDemo {
+                BroDemoNotice()
+            } else {
+                if let host = model.setupHost { BroPluginNotice(host: host) }
+                if bro.ready {
+                    profile
+                    if !bro.issue.isEmpty { TeamNotice(bro.issue) }
+                    network
                 } else {
-                    Text("\(visible.count) 名成员 · \(visible.reduce(0) { $0 + $1.roles.count }) 个角色")
-                        .font(.system(size: 12)).foregroundStyle(DeskPalette.dim)
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(visible) { entry in
-                            member(entry)
-                            Rectangle().fill(DeskPalette.divider).frame(height: 1)
-                        }
-                    }
+                    BroIdentityEditor(bro: bro, onboarding: true)
+                }
+                connection
+                BroUpdateSettings(updates: model.updates)
+                    .padding(16).background(DeskPalette.rail, in: RoundedRectangle(cornerRadius: 12))
+                if bro.ready { PersonalAccessView(bro: bro) }
+            }
+        }
+        .sheet(isPresented: $editing) { BroIdentityEditor(bro: bro) }
+        .alert(item: $prompt) { item in
+            switch item {
+            case .disconnect:
+                Alert(title: Text("关闭本机连接？"),
+                      message: Text("正在进行的咨询会中断。由本机托管的项目暂时离线，已有联系人、项目和授权都会保留。"),
+                      primaryButton: .destructive(Text("关闭连接")) { set("network", false) },
+                      secondaryButton: .cancel(Text("取消")))
+            case .pause:
+                Alert(title: Text("暂停接收咨询？"),
+                      message: Text("正在处理的咨询会停止。恢复后继续使用原有授权。"),
+                      primaryButton: .default(Text("暂停接收")) { set("pause", true) },
+                      secondaryButton: .cancel(Text("取消")))
+            }
+        }
+    }
+
+    private func set(_ op: String, _ value: Bool) {
+        _ = model.perform { try bro.manage(op, ["enabled": String(value)]) }
+    }
+
+    private var profile: some View {
+        HStack(spacing: 14) {
+            BroAvatar(name: bro.name, size: 52, mine: true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(verbatim: bro.broName).teamPageTitle().lineLimit(2)
+                Text("\(bro.name) · \(bro.contacts.count) 位联系人 · \(bro.projects.count) 个协作项目")
+                    .teamCaption()
+            }
+            Spacer(minLength: 0)
+            Button("编辑名片") { editing = true }.fixedSize()
+        }.padding(.vertical, 6)
+    }
+
+    private var network: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            setting("本机连接", "让联系人和项目成员可以通过局域网联系你。", isOn: bro.network.running) {
+                if $0 { set("network", true) } else { prompt = .disconnect }
+            }
+            Divider()
+            setting("允许附近的人发现我", "其他人可以看到你的显示名和布洛名称。双方确认后才能绑定。", isOn: bro.visible) { show in
+                _ = model.perform {
+                    try bro.manage("profile", ["name": bro.name, "broName": bro.broName, "visible": String(show)])
                 }
             }
-            .frame(maxWidth: 760, alignment: .leading)
-            .padding(.horizontal, 28).padding(.top, 22).padding(.bottom, 32)
-            .frame(maxWidth: .infinity)
+            Divider()
+            setting("接收咨询", "布洛按你的个人资料和项目授权回答。", isOn: !bro.paused) {
+                if $0 { set("pause", false) } else { prompt = .pause }
+            }.disabled(!bro.network.running)
         }
+        .padding(.horizontal, 16)
+        .background(DeskPalette.rail, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private var empty: some View {
-        VStack(spacing: 10) {
-            Image(systemName: search.trimmed.isEmpty ? "person.2" : "magnifyingglass")
-                .font(.system(size: 23)).foregroundStyle(DeskPalette.dim)
-            Text(search.trimmed.isEmpty ? "还没有本机成员" : "没有找到匹配的角色")
-                .font(.system(size: 14, weight: .semibold)).foregroundStyle(DeskPalette.ink)
-            Text(search.trimmed.isEmpty ? "添加成员后，可为同一个人配置多个角色。" : "试试其他成员姓名、角色或能力。")
-                .font(.system(size: 13)).foregroundStyle(DeskPalette.soft)
-        }
-        .frame(maxWidth: .infinity).padding(.vertical, 84)
+    private func setting(_ title: String, _ detail: String, isOn: Bool,
+                         set: @escaping (Bool) -> Void) -> some View {
+        Toggle(isOn: Binding(get: { isOn }, set: set)) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.system(size: 13.5, weight: .medium))
+                Text(detail).teamCaption()
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }.toggleStyle(.switch).padding(.vertical, 12)
     }
 
-    private func member(_ entry: Entry) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            DeskAvatar(agent: entry.roles.first, size: 34)
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(entry.person.name).lineLimit(1).help(entry.person.name)
-                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(DeskPalette.ink)
-                    Spacer()
-                    Button {
-                        model.panel = .agent(.create(for: entry.person, provider: model.primary.provider))
-                    } label: {
-                        Label("添加角色", systemImage: "plus")
-                            .font(.system(size: 12)).foregroundStyle(DeskPalette.soft)
-                            .padding(.horizontal, 7).frame(height: 23)
-                    }
-                    .buttonStyle(DeskButtonStyle())
-                    .accessibilityLabel("给\(entry.person.name)添加角色")
-                }
-                ForEach(entry.roles) { role in
-                    HStack(spacing: 10) {
+    private var connection: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "cpu").font(.system(size: 17)).foregroundStyle(DeskPalette.soft)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("默认模型 · \(model.primary.provider.displayName)").font(.system(size: 14, weight: .medium))
+                Text("用于布洛客户端里的新问题和获准的自动答复。").teamCaption()
+            }
+            Spacer(minLength: 0)
+            Button("更改连接") { model.panel = .agent(model.primary) }.fixedSize()
+        }
+    }
+}
+
+struct PersonalAccessView: View {
+    @ObservedObject var bro: BroDirectory
+    @State private var editing: BroField?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("个人资料权限").font(.system(size: 15, weight: .semibold))
+            Text("每一项都由你决定谁可以问。只有共同项目、没有绑定的人不能查看个人资料。")
+                .teamCaption().padding(.top, 6).padding(.bottom, 10)
+            ForEach(BroField.allCases) { field in
+                let audience = bro.audience(field)
+                Button { editing = field } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: field.broIcon).font(.system(size: 15)).frame(width: 22).foregroundStyle(DeskPalette.soft)
                         VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 7) {
-                                Text(role.role).lineLimit(1).help(role.role)
-                                    .font(.system(size: 13, weight: .medium)).foregroundStyle(DeskPalette.ink)
-                                Text(role.provider.displayName).font(.system(size: 12)).foregroundStyle(DeskPalette.dim)
-                                if !role.enabled { RoleBadge("已停用") }
-                                else if model.session.participantIDs.contains(role.id) { RoleBadge("已参与") }
-                            }
-                            if !role.summary.isEmpty {
-                                Text(role.summary).font(.system(size: 12)).foregroundStyle(DeskPalette.soft)
-                                    .lineLimit(2).help(role.summary)
-                            }
+                            Text(field.title).font(.system(size: 13.5, weight: .medium))
+                            Text(field.live || bro.value(field).trimmed.isEmpty ? field.detail : "已填写 · 点击查看或修改")
+                                .font(.system(size: 12)).foregroundStyle(DeskPalette.dim)
+                                .multilineTextAlignment(.leading).lineLimit(2)
                         }
                         Spacer(minLength: 4)
-                        DeskIconButton(name: "pencil", hint: "编辑\(role.label)", size: 13) {
-                            model.panel = .agent(role)
-                        }
-                        Button { model.inviteToCurrent(role) } label: {
-                            let selected = model.session.targetIDs.contains(role.id)
-                            Label(selected ? "继续提问" : "点名提问", systemImage: selected ? "bubble.left" : "at")
-                        }
-                        .disabled(!role.enabled)
-                        .help(role.enabled ? "在当前会话中指定\(role.label)，不会立即发送消息" : "编辑角色并启用后即可提问")
+                        TeamPill(audience == "all" ? "所有联系人" : audience == "selected" ? "指定 \(bro.recipients(field).count) 人" : "不公开",
+                                 active: audience == "all" || audience == "selected")
+                        Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(DeskPalette.dim)
                     }
-                    .padding(.bottom, 4)
-                }
+                    .padding(.vertical, 12).padding(.horizontal, 7)
+                }.buttonStyle(DeskButtonStyle()).teamDivider()
             }
         }
-        .padding(.vertical, 13)
+        .sheet(item: $editing) { field in PersonalFieldEditor(bro: bro, field: field) }
     }
 }
 
-private struct RoleBadge: View {
-    let value: String
-    init(_ value: String) { self.value = value }
-
-    var body: some View {
-        Text(value).font(.system(size: 11)).foregroundStyle(DeskPalette.soft)
-            .padding(.horizontal, 7).padding(.vertical, 3).fixedSize()
-            .background(DeskPalette.bubble, in: Capsule())
-    }
-}
-
-struct LocalAgentHint: View {
-    @EnvironmentObject private var model: WorkspaceModel
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Image(systemName: model.isDemo ? "play.rectangle" : "laptopcomputer")
-            Text(model.isDemo
-                 ? "离线演示只使用本机示例，不会调用真实智能体或联系同事。"
-                 : "本机角色可在「局域网团队」里发布。提问或起草答复时，所选程序可能使用在线模型。")
-                .fixedSize(horizontal: false, vertical: true)
+extension BroField {
+    var broIcon: String {
+        switch self {
+        case .identity: "person.crop.circle"
+        case .job: "briefcase"
+        case .skills: "sparkles"
+        case .status: "calendar"
+        case .time: "clock"
+        case .device: "laptopcomputer"
+        case .knowledge: "book"
         }
-        .font(.system(size: 12)).foregroundStyle(DeskPalette.soft)
+    }
+}
+
+struct PersonalFieldEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var bro: BroDirectory
+    let field: BroField
+    @State private var audience: String
+    @State private var text: String
+    @State private var selected: Set<String>
+    @State private var issue = ""
+    @State private var original: Input
+
+    private struct Input: Equatable {
+        var text: String
+        var audience: String
+        var selected: Set<String>
+    }
+
+    @MainActor
+    init(bro: BroDirectory, field: BroField) {
+        self.bro = bro
+        self.field = field
+        let input = Input(text: field.live ? "" : bro.value(field), audience: bro.audience(field), selected: bro.recipients(field))
+        _original = State(initialValue: input)
+        _text = State(initialValue: input.text)
+        _audience = State(initialValue: input.audience)
+        _selected = State(initialValue: input.selected)
+    }
+
+    private var limit: Int { field == .knowledge ? 4000 : 1000 }
+    private var liveSelection: Set<String> {
+        selected.intersection(bro.contacts.filter { bro.network.bindingID($0.id) != nil }.map(\.id))
+    }
+    private var valid: Bool {
+        guard audience != "selected" || !liveSelection.isEmpty else { return false }
+        return field.live || (text.trimmed.count <= limit && (audience == "none" || !text.trimmed.isEmpty))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label(field.title, systemImage: field.broIcon).teamPageTitle()
+            Text(field.detail).teamCaption()
+            if field.live {
+                let value = bro.value(field)
+                Text(verbatim: value.isEmpty ? "授权后，布洛会在有人提问时读取这一项。" : value)
+                    .font(.system(size: 13)).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12).background(DeskPalette.rail, in: RoundedRectangle(cornerRadius: 9))
+            } else {
+                TeamTextEditor(value: $text, label: "用于回答的内容", limit: limit, height: 92)
+            }
+            Picker("谁可以问", selection: $audience) {
+                Text("不公开").tag("none")
+                Text("所有联系人").tag("all")
+                Text("指定联系人").tag("selected")
+            }.pickerStyle(.segmented)
+            switch audience {
+            case "selected":
+                if bro.contacts.isEmpty {
+                    Text("还没有绑定联系人。请先选择「不公开」保存。").teamCaption()
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            ForEach(bro.contacts, id: \.id) { person in
+                                Toggle("\(person.name) · \(person.broName)", isOn: Binding(
+                                    get: { selected.contains(person.id) },
+                                    set: { if $0 { selected.insert(person.id) } else { selected.remove(person.id) } }
+                                )).toggleStyle(.checkbox).lineLimit(1)
+                                .disabled(bro.network.bindingID(person.id) == nil)
+                                .help(bro.network.bindingID(person.id) == nil ? "请等待对方升级并完成绑定" : person.name)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                    }.frame(height: min(120, CGFloat(bro.contacts.count) * 26 + 20))
+                        .background(DeskPalette.rail, in: RoundedRectangle(cornerRadius: 9))
+                }
+            case "all":
+                Text("当前和以后绑定的所有联系人都可以询问这一项。").teamCaption()
+            default:
+                Text("仅保存在这台 Mac 上。关闭后，布洛不会再用这一项回答。").teamCaption()
+            }
+            if !issue.isEmpty { TeamNotice(issue) }
+            HStack(spacing: 10) {
+                if original.audience != "none" {
+                    Button("关闭此项共享", role: .destructive) { save(privateOnly: true) }
+                }
+                Spacer()
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("保存") { save() }.keyboardShortcut(.defaultAction).disabled(!valid)
+            }
+        }
+        .padding(23).frame(width: 505)
+    }
+
+    private func save(privateOnly: Bool = false) {
+        let current = Input(text: field.live ? "" : bro.value(field), audience: bro.audience(field),
+                            selected: bro.recipients(field))
+        guard original == current else {
+            issue = "这项授权已在其他位置修改，请关闭后重新核对。"
+            return
+        }
+        let scope = privateOnly ? "none" : audience
+        let fields = ["kind": field.rawValue, "value": privateOnly ? original.text : text.trimmed,
+                      "audience": scope, "members": scope == "selected" ? liveSelection.sorted().joined(separator: ",") : ""]
+        do {
+            try bro.manage("personal", fields)
+            dismiss()
+        } catch { issue = error.localizedDescription }
     }
 }

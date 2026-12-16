@@ -8,7 +8,7 @@ struct WorkspaceView: View {
     var body: some View {
         HStack(spacing: 0) {
             if model.sidebarVisible {
-                DeskSidebar(editing: $editing)
+                DeskSidebar(bro: model.bro, desk: model.team.desk, editing: $editing)
                     .frame(width: 236)
                 Rectangle().fill(DeskPalette.divider).frame(width: 1)
             }
@@ -16,7 +16,7 @@ struct WorkspaceView: View {
                 if model.page == .chat {
                     chat
                 } else {
-                    ManagementView()
+                    ManagementView(bro: model.bro, editing: $editing)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if !model.sidebarVisible {
@@ -34,9 +34,6 @@ struct WorkspaceView: View {
         .sheet(item: $editing) { request in
             DeskEditSheet(request: request)
                 .environmentObject(model)
-        }
-        .sheet(item: $model.memberEditor) { request in
-            ProjectMembersSheet(team: model.team, request: request).environmentObject(model)
         }
         .sheet(isPresented: $model.searchVisible) {
             DeskSearchSheet().environmentObject(model)
@@ -67,7 +64,7 @@ struct WorkspaceView: View {
                     } else {
                         DeskTranscript().id(model.session.id)
                     }
-                    if !model.projects.isEmpty { DeskComposer(focusTicket: $focusTicket).id(model.session.id) }
+                    DeskComposer(focusTicket: $focusTicket).id(model.session.id)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .disabled(model.inspectorVisible && panel.floating)
@@ -86,6 +83,16 @@ struct WorkspaceView: View {
                         .onExitCommand { model.inspectorVisible = false }
                 }
             }
+        }
+    }
+}
+
+private extension WorkspaceModel {
+    var visibleParticipants: [AgentProfile] {
+        guard bro.enabled else { return participants }
+        var seen = Set<String>()
+        return participants.filter {
+            ($0.isRemote || $0.id == primary.id) && seen.insert($0.id).inserted
         }
     }
 }
@@ -127,8 +134,8 @@ private struct DeskSessionHeader: View {
             HStack(spacing: 2) {
                 Button { showPeople = true } label: {
                     HStack(spacing: 8) {
-                        DeskFaces(people: model.participants)
-                        Text("\(model.participants.count) 个 Agent")
+                        DeskFaces(people: model.visibleParticipants)
+                        Text("\(model.visibleParticipants.count) 位参与者")
                             .font(.system(size: 12))
                         Image(systemName: "chevron.down").font(.system(size: 10))
                     }
@@ -175,11 +182,16 @@ struct DeskParticipants: View {
     @Binding var isPresented: Bool
     @State private var query = ""
 
+    private var directory: [AgentProfile] {
+        guard model.bro.enabled else { return model.availableAgents }
+        return [model.primary] + model.bro.roles(in: model.session.project)
+    }
+
     private var roster: [AgentProfile] {
-        let known = Set(model.participants.map(\.id))
+        let known = Set(model.visibleParticipants.map(\.id))
         let all = showParticipants
-            ? model.participants + model.availableAgents.filter { !known.contains($0.id) }
-            : model.availableAgents
+            ? model.visibleParticipants + directory.filter { !known.contains($0.id) }
+            : directory
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return all.filter { search.isEmpty || $0.label.localizedCaseInsensitiveContains(search) }
     }
@@ -187,7 +199,7 @@ struct DeskParticipants: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(showParticipants ? "会话参与者" : "指定本轮角色")
+                Text(showParticipants ? "会话参与者" : "本轮问谁")
                     .font(.system(size: 14, weight: .semibold))
                 Spacer()
                 Button("完成") { isPresented = false }
@@ -197,13 +209,13 @@ struct DeskParticipants: View {
             Text("选一位直接提问，选多位一起讨论。")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
-            if model.availableAgents.count > 6 {
-                TextField("搜索同事或角色", text: $query)
+            if directory.count > 6 {
+                TextField("搜索联系人或项目成员", text: $query)
                     .textFieldStyle(.roundedBorder)
             }
             Divider()
             if roster.isEmpty {
-                Text("没有符合条件的角色").foregroundStyle(.secondary)
+                Text("暂无匹配的联系人或项目成员").foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 55)
             } else {
                 ScrollView {
@@ -217,10 +229,17 @@ struct DeskParticipants: View {
             }
             Divider()
             HStack {
-                Button("配置角色") {
-                    isPresented = false
-                    model.page = .agents
-                }.buttonStyle(.link)
+                if let project = model.bro.project(named: model.session.project) {
+                    Button("查看项目成员") {
+                        isPresented = false
+                        model.openMembers(for: project.name)
+                    }.buttonStyle(.link)
+                } else {
+                    Button("查看联系人") {
+                        isPresented = false
+                        model.page = .team
+                    }.buttonStyle(.link)
+                }
                 Spacer()
                 Text(model.targets.isEmpty ? model.mode.title : "本轮已选 \(model.targets.count) 位")
                     .foregroundStyle(.secondary)
@@ -232,7 +251,7 @@ struct DeskParticipants: View {
 
     private func member(_ profile: AgentProfile) -> some View {
         let selected = model.targets.contains { $0.id == profile.id }
-        let present = model.participants.contains { $0.id == profile.id }
+        let present = model.visibleParticipants.contains { $0.id == profile.id }
         let primary = profile.id == model.primary.id
         return HStack(spacing: 2) {
             Button {
@@ -241,17 +260,17 @@ struct DeskParticipants: View {
                 HStack(spacing: 9) {
                     DeskAvatar(agent: profile, size: 28)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(profile.name).fontWeight(.medium).lineLimit(1)
-                        Text(profile.role).font(.system(size: 12))
+                        Text(profile.isMine ? "我的布洛" : profile.name).fontWeight(.medium).lineLimit(1)
+                        Text(profile.isMine && model.bro.ready ? model.bro.broName : profile.role).font(.system(size: 12))
                             .foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 3)
                     if !profile.enabled {
-                        Text("已停用").font(.caption).foregroundStyle(.secondary)
+                        Text(profile.isRemote ? "已离线" : "已停用").font(.caption).foregroundStyle(.secondary)
                     } else if selected {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor)
                     } else if showParticipants && present {
-                        Text(primary ? "主 Agent" : "已参与").font(.caption).foregroundStyle(.secondary)
+                        Text(primary ? "主持" : "已参与").font(.caption).foregroundStyle(.secondary)
                     } else {
                         Image(systemName: "plus.circle").foregroundStyle(.secondary)
                     }
@@ -276,21 +295,34 @@ private struct DeskWelcome: View {
     @Binding var focusTicket: Int
     @Binding var editing: DeskEdit?
 
+    private var title: String {
+        guard model.targets.count == 1, let person = model.targets.first else { return "这次想一起解决什么？" }
+        return "想问\(person.isMine ? "我的布洛" : person.name)什么？"
+    }
+
     private var examples: [String] {
         if model.isDemo && model.session.project == "练习系统" {
             return ["和产品、后端一起确认交卷超时方案", "请测试补一组弱网交卷验收用例", "找设计确认答题卡的收起时机"]
         }
-        return ["帮我梳理这个需求的实现步骤和风险", "请从不同角色的角度评审这个方案", "帮我整理一份可执行的验收清单"]
+        if model.targets.count == 1 && model.targets.first?.isMine == false && model.session.project.isEmpty {
+            return ["你擅长解决哪些问题？", "你那边现在几点了？", "你的电脑适合运行本地模型吗？"]
+        }
+        return ["帮我梳理这个需求的实现步骤和风险", "请一起评审这个方案还能怎么改进", "帮我整理一份可执行的验收清单"]
     }
 
     var body: some View {
         VStack(spacing: 17) {
-            Text(model.projects.isEmpty ? "先创建一个项目" : "这次想一起解决什么？")
+            Text(title).lineLimit(2).multilineTextAlignment(.center)
                 .font(.system(size: 25, weight: .semibold))
                 .foregroundStyle(DeskPalette.ink)
             DeskProjectMenu(editing: $editing)
+            if model.bro.enabled && !model.bro.ready {
+                Button { model.page = .team } label: {
+                    Label("设置我的布洛，发现附近的人", systemImage: "person.badge.plus")
+                }.buttonStyle(.link).font(.system(size: 13))
+            }
             VStack(alignment: .leading, spacing: 3) {
-                ForEach(model.projects.isEmpty ? [] : examples, id: \.self) { prompt in
+                ForEach(examples, id: \.self) { prompt in
                     Button {
                         model.draft = model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             ? prompt : model.draft + "\n" + prompt
@@ -322,6 +354,15 @@ struct DeskProjectMenu: View {
 
     var body: some View {
         Menu {
+            if !model.isDemo {
+                Button {
+                    model.setProject("")
+                } label: {
+                    if model.session.project.isEmpty { Label("不指定项目", systemImage: "checkmark") }
+                    else { Text("不指定项目") }
+                }
+                Divider()
+            }
             ForEach(model.projects, id: \.self) { project in
                 Button {
                     model.setProject(project)
@@ -337,8 +378,8 @@ struct DeskProjectMenu: View {
             Button("新建项目…") { editing = .project(current: true) }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "folder")
-                Text(model.session.project.isEmpty ? "新建项目" : model.session.project).lineLimit(1)
+                Image(systemName: model.session.project.isEmpty ? "bubble.left.and.bubble.right" : "folder")
+                Text(model.session.project.isEmpty ? "不指定项目" : model.session.project).lineLimit(1)
                 Image(systemName: "chevron.down").font(.system(size: 10))
             }
             .font(.system(size: 12))

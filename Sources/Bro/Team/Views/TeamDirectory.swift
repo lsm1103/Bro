@@ -1,323 +1,308 @@
-import AppKit
 import SwiftUI
 
-struct TeamDirectory: View {
+struct PeopleView: View {
     @EnvironmentObject private var model: WorkspaceModel
-    @ObservedObject var team: TeamCoordinator
-    let identity: TeamIdentity
-    @Binding var area: TeamArea
-    @State private var confirmation: Decision?
-    @State private var editingName = false
-    @State private var customName = ""
-    @State private var assignments: [String: String] = [:]
+    @ObservedObject var bro: BroDirectory
+    @State private var tab: Area = .contacts
+    @State private var selection: String?
+    @State private var query = ""
+    @State private var prompt: Prompt?
+    @State private var initialized = false
 
-    private enum Decision: Identifiable {
-        case admit(TeamJoinRequest, String), remove(TeamMember), leave, stop, auto
+    private enum Area { case contacts, nearby, requests }
+    private enum Prompt: Identifiable {
+        case check(PeerBinding)
+        case release(PeerPerson)
         var id: String {
             switch self {
-            case .admit(let request, _): "add." + request.id
-            case .remove(let member): "remove." + member.id
-            case .stop: "stop"
-            case .leave: "leave"
-            case .auto: "auto"
+            case .check(let request): "check." + request.id
+            case .release(let person): "release." + person.id
             }
         }
+    }
+
+    private var nearby: [PeerPerson] {
+        let known = Set(bro.contacts.map(\.id) + bro.network.requests.map(\.person.id) + [bro.myID])
+        return bro.network.nearby.filter { !known.contains($0.id) }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(verbatim: identity.name).teamPageTitle().lineLimit(1).help(identity.name)
-                    Text("\(identity.displayName)（\(identity.isHost ? "管理员" : "成员")）· \(team.projects.count) 个协作项目")
-                        .font(.system(size: 12.5)).foregroundStyle(DeskPalette.soft).lineLimit(2)
-                }
-                Spacer(minLength: 0)
-                if !team.connected {
-                    Button(identity.isHost ? "启动团队服务" : "重新连接") { team.start() }
-                        .buttonStyle(TeamActionStyle()).disabled(team.busy)
-                } else if identity.isHost && team.invite.isEmpty && team.pending.isEmpty {
-                    Button { team.makeInvite() } label: { Label("邀请同事", systemImage: "person.badge.plus") }
-                        .buttonStyle(TeamActionStyle()).disabled(team.busy)
-                }
-                actions
-            }
-            if identity.isHost && team.connected {
-                if !team.pending.isEmpty { requests }
-                if !team.invite.isEmpty { TeamInviteView(team: team) }
-                HStack(spacing: 8) {
-                    Image(systemName: "server.rack")
-                    Text("本机托管")
-                    if !team.endpoint.isEmpty {
-                        Text(verbatim: team.endpoint).textSelection(.enabled).lineLimit(1).help(team.endpoint)
-                    }
-                    Spacer(minLength: 0)
-                    Text("退出布洛或合盖会断开").fixedSize()
-                }
-                .font(.system(size: 12)).foregroundStyle(DeskPalette.dim)
-                if team.endpoint.hasPrefix("127.0.0.1:") {
-                    TeamNotice("未找到可用的局域网 IPv4 地址。请同事在加入页选择发现的团队，或手动填写本机的局域网地址。")
-                }
-            } else if !team.connected {
-                Text(identity.isHost ? "服务启动后，同事可用一次性邀请申请加入。" : "请确认管理员的 Mac 正在运行布洛，并与这台 Mac 连接同一局域网。")
-                    .teamCaption()
-            }
-            preferences
-            roster
-            if team.connected && !model.managedProject.isEmpty {
-                Toggle(isOn: Binding(get: { team.automaticallyConsults(model.managedProject) }, set: { enabled in
-                    if enabled { confirmation = .auto } else { team.setAutoConsult(false, project: model.managedProject) }
-                })) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("允许「\(model.managedProject)」自动咨询项目成员").font(.system(size: 13.5, weight: .medium))
-                        Text(team.automaticallyConsults(model.managedProject)
-                             ? "当前 AI 可以将拆出的子问题发给同事。可在「读取记录」核对外发内容。"
-                             : "当前只在你点名时联系同事。点名后仍由你在原会话发送问题。")
-                            .teamCaption()
-                    }
-                }
-                .toggleStyle(.switch).controlSize(.small)
-                .padding(.top, 3)
-            }
-        }.alert(item: $confirmation, content: dialog)
-    }
-
-    private var actions: some View {
-        Menu {
-            if team.connected || team.busy || team.local?.resume == true {
-                Button(identity.isHost ? "停止团队服务" : "断开连接") { confirmation = .stop }
-            }
-            Button(identity.isHost ? "解散团队…" : "退出团队…", role: .destructive) { confirmation = .leave }
-        } label: {
-            Image(systemName: "ellipsis").frame(width: 30, height: 29).contentShape(Rectangle())
-        }
-        .menuIndicator(.hidden).menuStyle(.button).buttonStyle(DeskButtonStyle()).fixedSize()
-        .accessibilityLabel("团队选项").help("团队选项")
-    }
-
-    private var preferences: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Label("我的布洛", systemImage: "person.crop.circle")
-                if editingName {
-                    TextField("选填，最多 24 字", text: $customName).textFieldStyle(.roundedBorder)
-                    Button("取消") { editingName = false }
-                    Button("保存") {
-                        do { try team.setBroName(customName.trimmed); editingName = false }
-                        catch { team.issue = error.localizedDescription }
-                    }
+        BroPageBody {
+            if model.isDemo {
+                BroDemoNotice()
+                preview
+            } else {
+                if let host = model.setupHost { BroPluginNotice(host: host) }
+                if !bro.ready {
+                    BroIdentityEditor(bro: bro, onboarding: true)
                 } else {
-                    Text(verbatim: team.broName).foregroundStyle(DeskPalette.soft)
-                    Spacer()
-                    Button("改名") { customName = team.local?.broName ?? ""; editingName = true }
-                }
-            }
-            if identity.isHost {
-                Picker("附近可见", selection: Binding(get: { team.visibility }, set: { value in
-                    do { try team.setVisibility(value) }
-                    catch { team.issue = error.localizedDescription }
-                })) {
-                    ForEach(GroupVisibility.allCases, id: \.self) { Text($0.title).tag($0) }
-                }.fixedSize()
-                Text(team.visibility.detail).teamCaption()
-            }
-        }.padding(14).background(DeskPalette.rail, in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    private var requests: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            Label("申请加入", systemImage: "person.badge.clock")
-                .font(.system(size: 14, weight: .semibold))
-            Text("请通过可信渠道和同事核对姓名与六位号码，一致后再通过。").teamCaption()
-            ForEach(team.pending, id: \.id) { request in
-                let original = team.projects.first { $0.id == identity.teamID }?.id ?? ""
-                let selected = request.canChooseProject ? assignments[request.id] ?? (team.projects.count == 1 ? original : "") : original
-                HStack(spacing: 14) {
-                    Text(verbatim: request.name).fontWeight(.medium).lineLimit(1).help(request.name)
-                    Text(verbatim: request.code).font(.system(size: 16, weight: .medium, design: .monospaced)).tracking(2)
-                    Spacer(minLength: 0)
-                    Button("拒绝") { team.decide(request.id, approve: false) }
-                    if request.approved { Text("等待对方确认").teamCaption() }
-                    else { Button("核对并通过") { confirmation = .admit(request, selected) }.buttonStyle(TeamActionStyle()) }
-                }
-                if request.canChooseProject {
-                    Picker("通过后", selection: Binding(get: { selected }, set: { assignments[request.id] = $0 })) {
-                        Text("仅加入团队").tag("")
-                        ForEach(team.projects) { group in Text(group.name).tag(group.id) }
-                    }.frame(maxWidth: 320, alignment: .leading)
-                } else if !original.isEmpty {
-                    Text("申请加入「\(identity.project)」").teamCaption()
-                }
-            }
-        }
-        .padding(14).background(DeskPalette.rail, in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    private var roster: some View {
-        let group = team.project(model.managedProject)
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 9) {
-                TeamProjectPicker(team: team, allowLocal: true)
-                if let group {
-                    Text("\(group.memberIDs.count) 位成员").teamCaption()
-                    Spacer()
-                    Button(identity.isHost ? "管理项目成员" : "查看项目成员") { model.openMembers(for: group.name) }
-                    Button("我的共享") { area = .sharing }
-                } else {
-                    Text(identity.isHost ? "选择一个本机项目，勾选同事开始协作。" : "等待管理员添加你到项目。").teamCaption()
-                    Spacer()
-                }
-            }.padding(.bottom, 18)
-            HStack {
-                Text(team.members.isEmpty ? "团队成员" : "团队成员 · \(team.members.count)")
-                    .font(.system(size: 14, weight: .semibold))
-                Spacer()
-                Text("仅同一项目的成员可互相提问").teamCaption()
-            }.padding(.bottom, 12).teamDivider()
-            ForEach(team.members, id: \.id) { member in
-                let participant = team.participants(in: model.managedProject).first { $0.id == member.id }
-                memberRow(participant ?? member, joined: participant != nil).padding(.vertical, 15).teamDivider()
-            }
-            if team.members.isEmpty {
-                Text("连接后可查看成员与已发布的角色。").teamCaption()
-                    .padding(.vertical, 16).frame(maxWidth: .infinity, alignment: .leading).teamDivider()
-            }
-        }
-    }
-
-    private func memberRow(_ member: TeamMember, joined: Bool) -> some View {
-        let mine = member.id == identity.memberID
-        let online = member.online && team.connected
-        let disabled = !online || member.paused
-        return HStack(alignment: .top, spacing: 11) {
-            Text(String(member.name.prefix(1))).font(.system(size: 15, weight: .medium))
-                .foregroundStyle(mine ? DeskPalette.onButton : DeskPalette.blue.1)
-                .frame(width: 32, height: 32)
-                .background(mine ? DeskPalette.button : DeskPalette.blue.0, in: Circle())
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 9) {
-                HStack(spacing: 7) {
-                    Text(verbatim: member.name).font(.system(size: 14, weight: .semibold))
-                        .lineLimit(1).help(member.name)
-                    if mine { TeamPill("我") }
-                    if member.isHost { TeamPill("管理员") }
-                    TeamPill(!online ? "离线" : member.paused ? "暂停接收" : "在线", active: !disabled)
-                    Spacer(minLength: 0)
-                    if identity.isHost && !mine && team.connected {
-                        Button("从团队移除") { confirmation = .remove(member) }
-                            .buttonStyle(.plain).foregroundStyle(DeskPalette.dim)
-                            .accessibilityLabel("移除\(member.name)")
+                    BroNetworkBanner(bro: bro)
+                    navigation
+                    switch tab {
+                    case .contacts: contacts
+                    case .nearby: discovery
+                    case .requests: requests
                     }
-                }.frame(minHeight: 24)
-                if !joined {
-                    Text("未加入当前项目").teamCaption()
-                } else if member.roles.isEmpty {
-                    Text(online ? "对方暂无提问入口，请确认两边都已更新布洛。" : "\(member.broName) · 对方上线后可提问。")
-                        .teamCaption()
                 }
-                ForEach(joined ? member.roles : [], id: \.id) { role in
-                    HStack(spacing: 10) {
+            }
+        }
+        .onAppear {
+            guard !initialized else { return }
+            initialized = true
+            if !bro.network.requests.isEmpty { tab = .requests }
+            else if bro.contacts.isEmpty { tab = .nearby }
+        }
+        .onChange(of: bro.ready) { _, ready in if ready { tab = .nearby } }
+        .onChange(of: bro.contacts.map(\.id)) { before, after in
+            if tab == .requests && bro.network.requests.isEmpty && !Set(after).subtracting(before).isEmpty {
+                tab = .contacts
+                model.announce("绑定完成，已添加到联系人")
+            }
+        }
+        .onChange(of: tab) { _, _ in query = "" }
+        .sheet(isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } })) {
+            if let selection {
+                ContactDetails(bro: bro, id: selection)
+                    .environmentObject(model)
+            }
+        }
+        .alert(item: $prompt) { item in
+            switch item {
+            case .check(let request):
+                Alert(title: Text("确认两边都是 \(request.code) 吗？"),
+                      message: Text("请和\(request.person.name)本人核对号码。双方确认后可以直接对话，个人资料按各自的授权回答。"),
+                      primaryButton: .default(Text("号码相同，确认绑定")) { confirm(request) },
+                      secondaryButton: .cancel(Text("返回核对")))
+            case .release(let person):
+                Alert(title: Text("解除与\(person.name)的绑定？"),
+                      message: Text("对方将无法再通过联系人权限询问个人资料。共同项目和历史会话保留，仍可按项目权限提问。"),
+                      primaryButton: .destructive(Text("解除绑定")) {
+                          _ = model.perform { try bro.manage("unbind", ["id": person.id]) }
+                      },
+                      secondaryButton: .cancel(Text("取消")))
+            }
+        }
+    }
+
+    private var navigation: some View {
+        HStack(spacing: 12) {
+            Picker("联系人页面", selection: $tab) {
+                Text("我的联系人 · \(bro.contacts.count)").tag(Area.contacts)
+                Text("附近的人").tag(Area.nearby)
+                Text(bro.network.requests.isEmpty ? "绑定申请" : "绑定申请 · \(bro.network.requests.count)").tag(Area.requests)
+            }.pickerStyle(.segmented).labelsHidden().fixedSize()
+            Spacer(minLength: 0)
+            Button { model.page = .agents } label: {
+                Label(bro.visible ? "附近可见" : "附近隐藏", systemImage: bro.visible ? "eye" : "eye.slash")
+            }.buttonStyle(.plain).foregroundStyle(DeskPalette.soft).font(.system(size: 12))
+                .help("在「我的布洛」中修改附近可见性")
+        }
+    }
+
+    @ViewBuilder private var contacts: some View {
+        if bro.contacts.isEmpty {
+            ContentUnavailableView {
+                Label("还没有联系人", systemImage: "person.crop.circle.badge.plus")
+            } description: {
+                Text("绑定后可以直接提问，无需先创建项目。")
+            } actions: {
+                Button("查看附近的人") { tab = .nearby }
+            }.frame(minHeight: 235)
+        } else {
+            let entries = bro.contacts.filter(matches)
+            DeskLibrarySearch(placeholder: "搜索联系人或布洛名称", text: $query)
+            if entries.isEmpty {
+                ContentUnavailableView("没有匹配的联系人", systemImage: "magnifyingglass")
+            }
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(entries, id: \.id) { person in
+                    let count = commonProjects(for: person.id).count
+                    let online = bro.online(person.id)
+                    let shared = count > 0 ? "\(count) 个共同项目" : "暂无共同项目"
+                    BroIdentityRow(person, online: online, detail: "\(person.broName) · \(shared)") {
+                        HStack(spacing: 9) {
+                            Button("对话") { model.startChat(with: person.id) }
+                                .disabled(!online).help(online ? "开始一条直接对话" : "对方上线后可提问")
+                                .accessibilityLabel("和\(person.name)对话")
+                            Button("详情") { selection = person.id }
+                                .accessibilityLabel("查看\(person.name)的详情")
+                            Menu {
+                                Button("解除绑定…", role: .destructive) { prompt = .release(person) }
+                            } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24) }
+                                .menuIndicator(.hidden).menuStyle(.button)
+                                .buttonStyle(DeskButtonStyle()).fixedSize()
+                                .accessibilityLabel("管理联系人\(person.name)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var discovery: some View {
+        if nearby.isEmpty {
+            ContentUnavailableView {
+                Label(bro.network.running ? "暂未发现新联系人" : "连接已关闭", systemImage: "antenna.radiowaves.left.and.right")
+            } description: {
+                Text("让对方在同一局域网打开布洛，并在「我的布洛」中允许附近的人发现。已绑定和申请中的人会自动隐藏。")
+            }.frame(minHeight: 240)
+        } else {
+            Text("只显示同一局域网中愿意被发现的人。发送申请后，请和对方核对两边的号码。").teamCaption()
+            if nearby.count > 6 || !query.isEmpty {
+                DeskLibrarySearch(placeholder: "搜索附近的人", text: $query)
+            }
+            let entries = nearby.filter(matches)
+            if entries.isEmpty { Text("没有匹配的人").teamCaption() }
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(entries, id: \.id) { person in
+                    BroIdentityRow(person, detail: person.broName) {
+                        Button("申请绑定") {
+                            if model.perform({ try bro.manage("bind", ["id": person.id]) }) {
+                                tab = .requests
+                            }
+                        }
+                        .buttonStyle(TeamActionStyle()).disabled(!bro.network.running)
+                        .accessibilityLabel("申请绑定\(person.name)")
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var requests: some View {
+        if bro.network.requests.isEmpty {
+            ContentUnavailableView {
+                Label("没有待处理的绑定申请", systemImage: "person.badge.clock")
+            } description: {
+                Text("你可以在「附近的人」中申请绑定。")
+            } actions: {
+                Button(bro.contacts.isEmpty ? "查看附近的人" : "返回联系人") {
+                    tab = bro.contacts.isEmpty ? .nearby : .contacts
+                }
+            }.frame(minHeight: 235)
+        } else {
+            Text("先和对方核对两边的号码。名称相同也可能是不同的人，号码不一致请拒绝。").teamCaption()
+            ForEach(bro.network.requests, id: \.id) { request in
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 12) {
+                        BroAvatar(name: request.person.name)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(verbatim: role.isContact ? member.broName + " · 项目问答" : role.role).font(.system(size: 13, weight: .medium))
-                                .lineLimit(1).help(role.role)
-                            if !role.summary.isEmpty {
-                                Text(verbatim: role.summary).font(.system(size: 12)).foregroundStyle(DeskPalette.soft)
-                                    .lineLimit(2).help(role.summary)
-                            }
+                            Text(verbatim: request.person.name).fontWeight(.semibold).lineLimit(1)
+                            Text(request.incoming ? "希望与你绑定" : "你发出的申请").teamCaption()
                         }
-                        Spacer(minLength: 0)
-                        if !mine {
-                            Button { team.ask(memberID: member.id, roleID: role.id, project: model.managedProject) } label: {
-                                Label("点名提问", systemImage: "at")
-                            }
-                            .disabled(disabled)
-                            .help(disabled ? "对方暂时无法接收咨询" : "回到「\(model.managedProject)」会话，选中该角色，不会立即发送")
-                            .accessibilityLabel("向\(member.name)的\(role.role)提问")
+                        Spacer()
+                        Text(verbatim: request.code).font(.system(size: 21, weight: .medium, design: .monospaced))
+                            .tracking(2).textSelection(.enabled)
+                            .accessibilityLabel("核对号码 \(request.code)")
+                    }
+                    HStack(spacing: 10) {
+                        if request.confirmed { Text("你已确认，正在等对方确认。").teamCaption() }
+                        else if request.code.isEmpty { Text("正在建立连接…").teamCaption() }
+                        Spacer()
+                        Button(request.incoming ? "拒绝" : "取消申请", role: .destructive) {
+                            _ = model.perform { try bro.manage("refuse", ["id": request.id]) }
+                        }
+                        if !request.confirmed {
+                            Button("核对并确认") {
+                                prompt = .check(request)
+                            }.buttonStyle(TeamActionStyle()).disabled(request.code.isEmpty)
                         }
                     }
-                }
+                }.padding(16).background(DeskPalette.rail, in: RoundedRectangle(cornerRadius: 12))
             }
         }
     }
 
-    private func dialog(_ choice: Decision) -> Alert {
-        let cancel = Alert.Button.cancel(Text("取消"))
-        switch choice {
-        case .admit(let request, let projectID):
-            let project = team.projects.first { $0.id == projectID }
-            let scope = project.map { "通过后加入「\($0.name)」，可提问并使用该项目已共享给全组的知识。" }
-                ?? "通过后仅加入团队，之后可在项目里勾选这位同事。"
-            return Alert(
-                title: Text("确认「\(request.name)」的号码是 \(request.code)？"),
-                message: Text(scope),
-                primaryButton: .default(Text("已核对，通过")) { team.decide(request.id, approve: true, projectID: projectID) },
-                secondaryButton: cancel)
-        case .remove(let member):
-            return Alert(
-                title: Text("从整个团队移除「\(member.name)」？"),
-                message: Text("该成员将退出全部协作项目，原配对和相关授权会撤销。只想移出一个项目时，请使用「管理项目成员」。"),
-                primaryButton: .destructive(Text("移除")) { team.remove(member.id) }, secondaryButton: cancel)
-        case .stop:
-            let title = identity.isHost ? "停止团队服务" : "断开连接"
-            return Alert(title: Text("\(title)？"),
-                         message: Text(identity.isHost ? "团队成员会断开连接，进行中的咨询会中断。稍后可重新启动。" : "进行中的咨询会中断。稍后可重新连接。"),
-                         primaryButton: .default(Text(title)) { team.stop() }, secondaryButton: cancel)
-        case .leave:
-            let title = identity.isHost ? "解散团队" : "退出团队"
-            return Alert(title: Text("\(title)「\(identity.name)」？"),
-                         message: Text(identity.isHost
-                            ? "原成员将无法再连接此团队。个人资料和本机收到的咨询记录会保留。"
-                            : "这台 Mac 将忘记团队连接，再次加入需要新邀请。个人资料和本机记录会保留。"),
-                         primaryButton: .destructive(Text(title)) { team.leave() }, secondaryButton: cancel)
-        case .auto:
-            return Alert(
-                title: Text("允许「\(model.managedProject)」自动咨询团队？"),
-                message: Text("仅向同事发送 AI 拆出的子问题。子问题可能包含项目细节。请在「读取记录」核对实际发出的内容。"),
-                primaryButton: .default(Text("允许自动咨询")) { team.setAutoConsult(true, project: model.managedProject) },
-                secondaryButton: cancel)
+    private var preview: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("示例联系人").teamPageTitle().padding(.bottom, 8)
+            ForEach(model.agents.filter { !$0.isMine && $0.enabled }) { profile in
+                HStack(spacing: 12) {
+                    DeskAvatar(agent: profile, size: 32)
+                    Text(profile.label)
+                    Spacer()
+                    Button("试着提问") {
+                        model.newSession()
+                        model.inviteToCurrent(profile)
+                    }
+                }.padding(.vertical, 12).teamDivider()
+            }
         }
+    }
+
+    private func confirm(_ check: PeerBinding) {
+        guard bro.network.requests.contains(where: { $0 == check && !$0.confirmed }) else {
+            model.announce("申请已变化，请重新核对")
+            return
+        }
+        _ = model.perform { try bro.manage("confirm", ["id": check.id, "code": check.code]) }
+    }
+
+    private func commonProjects(for id: String) -> [BroProject] {
+        bro.projects.filter { p in p.members.contains { $0.id == id } }
+    }
+
+    private func matches(_ person: PeerPerson) -> Bool {
+        query.trimmed.isEmpty || [person.name, person.broName].contains { $0.localizedStandardContains(query.trimmed) }
     }
 }
 
-private struct TeamInviteView: View {
-    @ObservedObject var team: TeamCoordinator
-    @State private var copied = false
+private struct ContactDetails: View {
+    @EnvironmentObject private var model: WorkspaceModel
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var bro: BroDirectory
+    let id: String
+    @State private var editing: BroField?
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { clock in
-            let active = (team.inviteExpiry ?? .distantPast) > clock.date
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 7) {
-                        Text("一次性邀请").font(.system(size: 14, weight: .semibold))
-                        if active, let expiry = team.inviteExpiry {
-                            Text(expiry, style: .timer).monospacedDigit()
-                            Text("后过期")
-                        } else { Text("已过期").foregroundStyle(DeskPalette.warm) }
-                    }
-                    Text("请私下交给要邀请的同事。收到申请后，双方还需核对号码。").teamCaption()
-                }
-                Spacer(minLength: 0)
-                Button("作废") { team.cancelInvite() }.buttonStyle(.plain)
-                if active {
-                    Button(copied ? "已复制邀请" : "复制邀请") { copy() }.buttonStyle(TeamActionStyle())
-                } else {
-                    Button("重新生成") { team.makeInvite() }.buttonStyle(TeamActionStyle())
-                }
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("联系人详情").teamPageTitle()
+                Spacer()
+                DeskIconButton(name: "xmark", hint: "关闭") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            .padding(14).background(DeskPalette.rail, in: RoundedRectangle(cornerRadius: 11))
-        }
-        .onChange(of: team.invite) { _, _ in copied = false }
-    }
-
-    private func copy() {
-        guard let currentInvite = team.invitationForClipboard() else { return }
-        let board = NSPasteboard.general
-        let item = NSPasteboardItem()
-        item.setString(currentInvite, forType: .string)
-        item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
-        item.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
-        board.clearContents()
-        copied = board.writeObjects([item])
+            if let person = bro.contacts.first(where: { $0.id == id }) {
+                BroIdentityRow(person, online: bro.online(id), detail: person.broName) {
+                    Button("对话") {
+                        dismiss()
+                        model.startChat(with: id)
+                    }.buttonStyle(TeamActionStyle()).disabled(!bro.online(id))
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        let projects = bro.projects.filter { $0.members.contains { $0.id == id } }
+                        Text("共同项目 · \(projects.count)").fontWeight(.semibold)
+                        if projects.isEmpty { Text("没有共同项目，仍可询问已授权的个人信息。").teamCaption() }
+                        ForEach(projects, id: \.id) { project in
+                            HStack {
+                                Label(project.name, systemImage: "folder").lineLimit(1)
+                                Spacer()
+                                Button("查看成员") {
+                                    dismiss()
+                                    model.openMembers(for: project.name)
+                                }
+                            }.padding(.vertical, 3)
+                        }
+                        Divider().padding(.vertical, 6)
+                        Text("我对\(person.name)开放的个人资料").fontWeight(.semibold)
+                        Text("点开一项可调整这项资料的内容和可询问的联系人。").teamCaption()
+                        ForEach(BroField.allCases) { field in
+                            let allowed = bro.allows(field, to: id)
+                            Button { editing = field } label: {
+                                HStack {
+                                    Label(field.title, systemImage: field.broIcon)
+                                    Spacer()
+                                    TeamPill(allowed ? "可以问" : "不公开", active: allowed)
+                                    Image(systemName: "chevron.right").foregroundStyle(.secondary).font(.caption)
+                                }.padding(7)
+                            }.buttonStyle(DeskButtonStyle())
+                        }
+                    }.padding(.trailing, 5)
+                }
+            } else {
+                ContentUnavailableView("这位联系人已解除绑定", systemImage: "person.crop.circle.badge.xmark")
+            }
+        }.padding(22).frame(width: 496, height: 512)
+        .sheet(item: $editing) { field in PersonalFieldEditor(bro: bro, field: field) }
     }
 }

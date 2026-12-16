@@ -45,13 +45,13 @@ function avatar(label,id){
   const a=el("span","avatar c"+color,name.startsWith("我的")?"我":Array.from(name)[0]);
   a.title=label;a.setAttribute("aria-hidden","true");return a;
 }
-function tag(d){return el("span","tag",d.workspace==="demo"?"离线演示":d.team?.connected?"局域网":"本机")}
+function tag(d){return el("span","tag",d.workspace==="demo"?"离线演示":d.connected||d.session?"局域网":"本机")}
 function empty(title,detail,action){
   return el("section","empty",icon("tray"),el("h2","",title),el("p","",detail),action||null);
 }
 const pages={
- agents:["我的 Agent","本人的角色和当前使用的模型。"],
- team:["团队成员","按姓名或职责查找可咨询的角色。"],
+ agents:["我的布洛","本机的布洛和连接状态。"],
+ team:["联系人","可直接提问的联系人及项目成员。"],
  knowledge:["知识库","文档保存在这台 Mac 上，正文在布洛中查看。"],
  grants:["共享授权","查看授权状态。在布洛内调整范围或撤销。"],
  audit:["读取记录","查看每次咨询的接收角色与执行状态。"]
@@ -61,7 +61,7 @@ async function draft(row){
   // 仅当宿主明确支持草稿时使用。未声明扩展的宿主可能直接发送 ui/message。
   if(!canDraft)return;
   const label=(row.name+"（"+row.role+"）").replace(/[\r\n\t]/g," ").slice(0,100);
-  const project=row.remote&&row.project?"在「"+row.project+"」项目里":""; 
+  const project=row.remote&&row.project?"在「"+row.project+"」项目里":"";
   const result=await rpc("ui/message",{role:"user",content:[{type:"text",text:project+"用布洛问"+label+"，"}],
     _meta:{"openai/message":{target:"active",send:false}}});
   if(result?.isError)throw new Error("无法填入草稿。请在底部输入框点名。");
@@ -76,13 +76,19 @@ function item(row,member){
   return el("article","item",mark,el("div","grow",title,el("p","subtle",member?row.summary:row.detail)),side,ask);
 }
 function workspace(d){
-  if(window.broConsole && (d.managed || (d.consoleVersion===5 && d.workspace==="personal")))return window.broConsole.page(d);
+  if(window.broConsole && (d.managed || ([5,8].includes(d.consoleVersion) && d.workspace==="personal")))return window.broConsole.page(d);
   const brand=el("img");brand.src=document.querySelector("link[rel=icon]").href;brand.alt="";
   const toolbar=el("div","toolbar",el("div","brand",brand,"布洛",tag(d)),
     el("div","controls",el("span","state","已连接"),btn("刷新","refresh","icon",refresh),btn("在布洛中管理","open","primary",()=>openNative(selected))));
   const nav=el("nav");nav.setAttribute("aria-label","布洛工作区");
   if(window.broConsole&&d.workspace==="demo")toolbar.querySelector(".controls").prepend(btn("进入我的工作区",null,"ask",window.broConsole.connect));
-  const lists={agents:d.roles.filter(a=>a.mine),team:d.roles.filter(a=>!a.mine),knowledge:d.knowledge,grants:d.grants,audit:d.audit};
+  if(d.consoleVersion===8&&d.workspace==="personal"){
+    const cards=d.roles.map(p=>el("article","item",avatar(p.name,p.id),el("div","grow",el("h3","",p.name),
+      el("p","subtle",[p.broName,p.bound?"联系人":"项目成员",...(p.projects||[])].filter(Boolean).join(" · "))),el("span","tag",p.online?"在线":"离线")));
+    return el("div","workspace",toolbar,el("h1","","我的布洛"),el("p","subtle",[d.me,d.broName].filter(Boolean).join(" · ")),
+      el("section","list",...cards),el("div","foot",icon("grants"),"管理联系人、项目和共享，请打开 Codex 左栏「布洛」。"));
+  }
+  const lists={agents:d.roles.filter(a=>a.mine),team:d.roles.filter(a=>!a.mine),knowledge:d.knowledge||[],grants:d.grants||[],audit:d.audit||[]};
   for(const [key,labels] of Object.entries(pages)){
     if(key==="grants")nav.append(el("div","divider"));
     const b=btn(labels[0],key,selected===key?"active":"",()=>{selected=key;query="";draw(d)});
@@ -90,9 +96,7 @@ function workspace(d){
     b.append(el("span","total",lists[key].length));nav.append(b);
   }
   const [title,desc]=pages[selected], rows=lists[selected], people=["agents","team"].includes(selected);
-  const subtitle=selected==="team"&&d.team
-    ?d.team.name+" · "+d.team.project+" · "+(d.team.connected?(d.team.autoConsult?"允许自动咨询":"仅点名联系"):"团队未连接")
-    :desc;
+  const subtitle=desc;
   const heading=el("div","heading",el("h1","",title),el("p","subtle",subtitle));
   const list=el("div","list"), input=el("input");
   input.type="search";input.placeholder="搜索"+title;input.setAttribute("aria-label",input.placeholder);input.value=query;
@@ -100,7 +104,7 @@ function workspace(d){
     query=input.value;const q=query.trim().toLocaleLowerCase();
     const shown=rows.filter(a=>[a.name,a.role,a.title,a.summary,a.detail,a.provider].join(" ").toLocaleLowerCase().includes(q));
     list.replaceChildren(...shown.map(r=>item(r,people)));
-    if(!shown.length)list.append(el("div","empty",q?"未找到匹配项":selected==="team"&&d.team?"暂时没有同事发布角色。请在布洛的「局域网团队」中邀请同事并设置共享。":"这里还没有记录。"));
+    if(!shown.length)list.append(el("div","empty",q?"未找到匹配项":"这里还没有记录。"));
   };
   input.oninput=fill;fill();
   const foot=el("div","foot",icon("grants"),people&&canDraft?"点名只会填入下方的 Codex 草稿。补充问题后由你发送。":d.workspace==="demo"?"演示角色使用预设回复。与个人工作区分开保存。":"目录来自本机布洛。知识正文、授权原文和运行参数留在客户端。");
@@ -110,12 +114,12 @@ function workspace(d){
 const modes={direct:"直接对话",auto:"自主咨询",discuss:"多方讨论"};
 function speaker(r,inline,d){
   const [name,...roles]=r.label.split(" · ");
-  const who=el("div","identity",avatar(r.label,r.id),el("span","name",name),el("span","subtle",roles.join(" · ")+" Agent"),
+  const who=el("div","identity",avatar(r.label,r.id),el("span","name",name),el("span","subtle",roles.join(" · ")),
      r.teamSource?el("span","tag",r.teamSource):inline&&d.workspace==="demo"?tag(d):null);
   const head=el("article","speaker",who,el("p","copy",r.text));
   const shared={selected:"主持人可在本轮摘录转述",participants:"本轮参与者可见",host:"仅回给主持人"};
   const scope=r.teamSource?"仅回给主持人 · 对方在自己的设备上核对授权和资料":(shared[r.audience]||"仅本轮可见")+" · 使用 "+r.grants+" 项授权";
-  const peek=el("details","source",el("summary","",icon("arrow"),inline?"子问题和读取范围":r.stage+" · "+(r.teamSource?"局域网团队":r.sources+" 段参考内容")),
+  const peek=el("details","source",el("summary","",icon("arrow"),inline?"子问题和读取范围":r.stage+" · "+(r.teamSource?"布洛":r.sources+" 段参考内容")),
     el("p","","提问　"+r.question),el("p","",scope));
   if(r.truncated)peek.append(el("p","","答复较长，请在布洛查看全文。"));
   head.append(peek);
@@ -131,20 +135,20 @@ function thread(d){
     el("div","controls",btn("刷新","refresh","icon",refresh),d.session?btn("在布洛查看","open","icon",()=>openNative("chat")):null));
   const pane=el("div","thread",top);
   if(!d.turns?.length){
-    pane.append(empty("等待本次协作","在当前对话里输入“用布洛问后端，交卷超时后可以重试吗？”",btn("重新读取","refresh","ghost",refresh)));
+    pane.append(empty("等待本次协作","在当前对话里输入“用布洛问小林，交卷超时后可以重试吗？”",btn("重新读取","refresh","ghost",refresh)));
     return pane;
   }
   const turns=d.turns;
   const peers=new Map();
   for(const t of turns)for(const r of t.replies)peers.set(r.id,r.label);
-  const faces=el("div","faces",...[...peers].map(([id,label])=>avatar(label,id)),el("span","",peers.size+" 位角色参与 · Codex 主持"));
+  const faces=el("div","faces",...[...peers].map(([id,label])=>avatar(label,id)),el("span","",peers.size+" 人参与 · Codex 主持"));
   const caption=d.totalTurns>turns.length?"最近 "+turns.length+" 轮，共 "+d.totalTurns+" 轮":"共 "+turns.length+" 轮";
-  pane.append(el("div","context",el("span","",d.project),el("span","",d.running?"正在回复":caption)),
+  pane.append(el("div","context",el("span","",new Set(turns.map(t=>t.project??d.project)).size>1?"多个提问范围":(turns[0]?.project??d.project)||"联系人直问"),el("span","",d.running?"正在回复":caption)),
     el("h1","",d.title.replace(/^Codex · /,"")),faces);
   const alreadyOpen=new Map([...document.querySelectorAll("details.turn")].map(x=>[x.dataset.id,x.open]));
   const sourceStates=new Map([...document.querySelectorAll("details.source[data-key]")].map(x=>[x.dataset.key,x.open]));
   for(const [i,t] of [...turns].reverse().entries()){
-    const heading=el("summary","",el("span","tag",modes[t.mode]),el("span","excerpt",t.question),icon("arrow"));
+    const heading=el("summary","",el("span","tag",modes[t.mode]),t.project!=null?el("span","scope",t.project||"联系人直问"):null,el("span","excerpt",t.question),icon("arrow"));
     const block=el("details","turn",heading,el("p","question",t.question),...t.replies.map(r=>speaker(r,false,d)),missing(t));
     block.open=alreadyOpen.get(t.turn)??(i===0);block.dataset.id=t.turn;
     block.querySelectorAll("details.source").forEach((node,j)=>{
@@ -169,7 +173,7 @@ async function expandAnswer(d){
 }
 function answer(d){
   const body=el("section","answer",...d.replies.map(r=>speaker(r,true,d)),missing(d));
-  body.append(el("footer","bottom",el("span","small",modes[d.mode]+" · "+d.project),
+  body.append(el("footer","bottom",el("span","small",modes[d.mode]+" · "+(d.project||"联系人直问")),
      btn("查看本次协作","tray","",()=>expandAnswer(d))));
   return body;
 }

@@ -3,7 +3,7 @@ import BroStorage
 
 extension CodexService {
     // 只在已获本机持续授权的组件中调用。控制凭据、目录和详情不进入 bro_status 与聊天结果。
-    func consoleState() -> Output {
+    private func legacyManagement() -> Output {
         let team = model.team
         let identity = team.settings
         let desk = team.desk
@@ -57,11 +57,6 @@ extension CodexService {
             "multiProject": team.local?.projects != nil || identity?.isHost == true,
             "endpoint": team.endpoint, "members": peers
         ]
-        let notes: [Output] = model.documents.prefix(400).map { d in
-            ["id": d.id, "title": d.title.shortened(128), "project": d.project,
-             "version": TeamSharedAnswer.version(of: d), "updated": d.updatedAt.timeIntervalSince1970,
-             "shareable": desk.canShare(d), "length": d.body.count]
-        }
         let projects: [Output] = model.projects.map { name in
             let group = team.project(name)
             var row: Output = ["name": name, "team": group != nil, "members": group?.memberIDs.count ?? 1,
@@ -77,15 +72,31 @@ extension CodexService {
             }
             return row
         }
+        return ["consoleVersion": 5, "managed": true, "workspace": "personal", "context": consoleContext,
+                "roles": roles, "team": network, "projects": projects]
+    }
+
+    func consoleState() -> Output {
+        let desk = model.team.desk
+        var state = model.bro.enabled ? broManagement() : legacyManagement()
+        func authority(_ name: String) -> String? {
+            if model.bro.enabled { return model.bro.project(named: name)?.authority }
+            return model.team.settings?.teamID
+        }
+        let notes: [Output] = model.documents.prefix(400).map { d in
+            ["id": d.id, "title": d.title.shortened(128), "project": d.project,
+             "version": TeamSharedAnswer.version(of: d), "updated": d.updatedAt.timeIntervalSince1970,
+             "shareable": desk.canShare(d), "length": d.body.count]
+        }
         let grants: [Output] = desk.shares.prefix(240).map { s in
             ["id": s.id, "type": "share", "title": s.title, "recipient": s.audience, "project": s.project,
              "member": s.memberID ?? "all",
-             "active": s.active && s.teamID == identity?.teamID, "level": "已选知识",
+             "active": s.active && s.teamID == authority(s.project), "level": "已选知识",
              "reason": s.reason, "document": s.documentID, "date": s.createdAt.timeIntervalSince1970]
         }
         let rules: [Output] = desk.rules.prefix(240).map { r in
             ["id": r.id, "type": "rule", "title": r.roleLabel, "recipient": r.requesterName, "project": r.project,
-             "active": r.active && r.teamID == identity?.teamID, "trigger": r.topics.joined(separator: "、"),
+             "active": r.active && r.teamID == authority(r.project), "trigger": r.topics.joined(separator: "、"),
              "level": r.level.title, "date": r.createdAt.timeIntervalSince1970, "expiry": r.expiresAt.timeIntervalSince1970,
              "used": r.used, "quota": r.quota, "reason": r.reason]
         }
@@ -95,10 +106,12 @@ extension CodexService {
              "level": r.disclosure, "reason": r.reason, "date": r.issuedAt.timeIntervalSince1970]
         }
         let logs = recordPage(0)
-        return ["consoleVersion": 5, "managed": true, "workspace": "personal", "context": consoleContext,
-                "roles": roles, "team": network, "projects": projects, "knowledge": notes,
-                "grants": grants + rules + local, "audit": logs["items"] ?? [Output](),
-                "auditTotal": desk.inbox.count + model.records.count, "waiting": desk.pendingCount]
+        state["knowledge"] = notes
+        state["grants"] = grants + rules + local
+        state["audit"] = logs["items"] ?? [Output]()
+        state["auditTotal"] = desk.inbox.count + model.records.count
+        state["waiting"] = desk.pendingCount
+        return state
     }
 
     func recordPage(_ offset: Int) -> Output {
@@ -149,7 +162,7 @@ extension CodexService {
                     "truncated": doc.body.count > 48000, "project": doc.project, "shareable": desk.canShare(doc),
                     "version": TeamSharedAnswer.version(of: doc)]
         case "agent":
-            guard let role = model.agents.first(where: { $0.id == key && $0.isMine }) else { throw staleConsole }
+            guard !model.bro.enabled, let role = model.agents.first(where: { $0.id == key && $0.isMine }) else { throw staleConsole }
             return ["soul": role.soul, "skills": role.skills.joined(separator: "、"), "version": String(role.revision)]
         case "share":
             guard let r = desk.shares.first(where: { $0.id == key }) else { throw staleConsole }

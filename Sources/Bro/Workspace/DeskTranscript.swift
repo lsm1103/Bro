@@ -168,8 +168,8 @@ private struct DeskTurnView: View {
     }
     private var processTitle: String {
         let count = Set(consultations.compactMap(\.authorID)).count
-        if isDiscussion { return "\(count) 个 Agent \(isActive ? "正在讨论" : "参与讨论")" }
-        return "\(isActive ? "正在咨询" : "已咨询") \(count) 个 Agent"
+        if isDiscussion { return "\(count) 位同事 \(isActive ? "正在讨论" : "参与讨论")" }
+        return "\(isActive ? "正在咨询" : "已咨询") \(count) 位同事"
     }
 
     var body: some View {
@@ -179,19 +179,27 @@ private struct DeskTurnView: View {
                 case .user:
                     HStack(alignment: .top, spacing: 0) {
                         Spacer(minLength: 84)
-                        Text(verbatim: message.text)
-                            .font(.system(size: 14.5))
-                            .lineSpacing(5)
-                            .foregroundStyle(DeskPalette.ink)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                            .background(DeskPalette.bubble,
-                                        in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .contextMenu {
-                                Button("复制问题") { deskCopy(message.text) }
+                        VStack(alignment: .trailing, spacing: 6) {
+                            if let scope = message.broProject {
+                                Label(scope.isEmpty ? "联系人直问" : scope, systemImage: scope.isEmpty ? "person" : "folder")
+                                    .font(.system(size: 11.5)).foregroundStyle(DeskPalette.dim)
+                                    .lineLimit(1).padding(.horizontal, 8)
+                                    .help(scope.isEmpty ? "本轮直接向联系人提问" : "本轮项目 · \(scope)")
                             }
+                            Text(verbatim: message.text)
+                                .font(.system(size: 14.5))
+                                .lineSpacing(5)
+                                .foregroundStyle(DeskPalette.ink)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 12)
+                                .background(DeskPalette.bubble,
+                                            in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .contextMenu {
+                                    Button("复制问题") { deskCopy(message.text) }
+                                }
+                        }
                     }
                 case .consultation:
                     if message.id == consultations.first?.id { process }
@@ -226,7 +234,7 @@ private struct DeskTurnView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(isOpen ? "收起协作过程" : "查看各角色的回复")
+                .help(isOpen ? "收起协作过程" : "查看各位同事的回复")
                 if !isOpen {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 10) {
@@ -234,15 +242,15 @@ private struct DeskTurnView: View {
                                 Button { model.inspect(message) } label: {
                                     HStack(spacing: 5) {
                                         DeskAvatar(agent: model.agent(message.authorID), size: 19)
-                                        Text(message.authorLabel ?? "参与角色").font(.system(size: 12.5))
+                                        Text(message.authorLabel ?? "参与者").font(.system(size: 12.5))
                                             .foregroundStyle(DeskPalette.soft)
                                     }.contentShape(Rectangle())
-                                }.buttonStyle(.plain).help("查看这位角色收到的问题与答复")
+                                }.buttonStyle(.plain).help("查看这位同事收到的问题与答复")
                             }
                         }.fixedSize()
                         Button { model.inspect(speakers.first) } label: {
                             DeskFaces(people: speakers.compactMap { model.agent($0.authorID) }, size: 20)
-                        }.buttonStyle(.plain).help("在分栏查看协作过程").accessibilityLabel("查看参与角色")
+                        }.buttonStyle(.plain).help("在分栏查看协作过程").accessibilityLabel("查看参与者")
                     }
                 }
             }
@@ -274,7 +282,7 @@ private struct DeskConsultation: View {
 
     var body: some View {
         let profile = model.agent(message.authorID)
-        let label = message.authorLabel ?? profile?.label ?? "未命名角色"
+        let label = message.authorLabel ?? profile?.label ?? "参与者"
         HStack(alignment: .top, spacing: 10) {
             DeskAvatar(agent: profile)
             VStack(alignment: .leading, spacing: 5) {
@@ -299,7 +307,7 @@ private struct DeskConsultation: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(message.question.isEmpty)
-                    .help("在布洛分栏查看发给这个角色的问题")
+                    .help("在布洛分栏查看发给这位同事的问题")
                     if let record = message.auditID {
                         Button { model.openAudit(record) } label: {
                             Image(systemName: "clock.arrow.circlepath")
@@ -343,7 +351,7 @@ private struct DeskAnswer: View {
                         Text(message.authorLabel ?? agent?.label ?? "直接回复")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(DeskPalette.ink)
-                        Text(message.teamSource ?? "Agent").font(.system(size: 11.5))
+                        Text(message.teamSource ?? "布洛").font(.system(size: 11.5))
                             .foregroundStyle(message.teamSource == nil ? DeskPalette.dim : DeskPalette.success)
                             .lineLimit(1)
                         Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(DeskPalette.dim)

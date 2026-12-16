@@ -5,32 +5,26 @@ import BroACP
 struct AgentEditor: View {
     @EnvironmentObject private var model: WorkspaceModel
     @State private var draft: AgentProfile
-    @State private var skills: String
+    private let original: AgentProfile
     @State private var arguments: String
-    @State private var asPrimary = false
-    @State private var section: Section = .profile
+    @State private var showAdvanced = false
     @State private var presets: [ACPProvider: ACPConfiguration] = [:]
     @State private var check: Check = .idle
     @State private var task: Task<Void, Never>?
 
-    private enum Section { case profile, connection }
     private enum Check { case idle, waiting, passed, failed(String) }
 
     init(agent: AgentProfile) {
         _draft = State(initialValue: agent)
-        _skills = State(initialValue: agent.skills.joined(separator: "、"))
+        original = agent
         _arguments = State(initialValue: agent.configuration.arguments.joined(separator: "\n"))
     }
 
     private var current: AgentProfile? { model.agent(draft.id) }
-    private var primary: Bool { model.primary.id == draft.id }
     private var proposal: AgentProfile {
         var role = draft
-        role.role = role.role.trimmed
-        role.summary = role.summary.trimmed
         role.configuration.executable = role.configuration.executable.trimmed
         role.configuration.arguments = arguments.split(whereSeparator: \.isNewline).map(String.init)
-        role.skills = skills.keywords
         return role
     }
     private var affectedCount: Int {
@@ -39,25 +33,20 @@ struct AgentEditor: View {
     }
     private var canSave: Bool {
         model.tasks.isEmpty && !draft.role.trimmed.isEmpty && !draft.configuration.executable.trimmed.isEmpty
-            && task == nil
+            && task == nil && current == original && model.primary.id == original.id
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
-                Text(current == nil ? "添加角色" : "编辑角色").font(.system(size: 17, weight: .semibold))
-                Text(draft.isMine ? "我的 Agent" : draft.name).foregroundStyle(DeskPalette.dim).lineLimit(1)
+                Text("默认模型连接").font(.system(size: 17, weight: .semibold))
                 Spacer()
-                Picker("设置项目", selection: $section) {
-                    Text("角色信息").tag(Section.profile)
-                    Text("ACP 连接").tag(Section.connection)
-                }
-                .labelsHidden().pickerStyle(.segmented).frame(width: 202)
+                Text("仅在本机生效").teamCaption()
             }
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
-                    if section == .profile { profile } else { connection }
+                    connection
                 }
                 .padding(.horizontal, 3).padding(.vertical, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -71,73 +60,29 @@ struct AgentEditor: View {
                 Button("取消") { cancelCheck(); model.panel = nil }
                     .keyboardShortcut(.cancelAction)
                 Button(affectedCount > 0 ? "保存并撤销旧授权" : "保存") {
-                    model.saveAgent(proposal, asPrimary: asPrimary && draft.enabled)
+                    model.saveAgent(proposal, asPrimary: false)
                 }
                 .keyboardShortcut(.defaultAction).disabled(!canSave)
             }
             .frame(minHeight: 32)
         }
-        .padding(24).frame(width: 650, height: 520)
+        .padding(24).frame(width: 570, height: 478)
         .onChange(of: proposal.configuration) { _, _ in cancelCheck() }
-        .onChange(of: section) { _, _ in if task != nil { cancelCheck() } }
         .onDisappear { cancelCheck() }
     }
 
     @ViewBuilder private var guidance: some View {
-        if !model.tasks.isEmpty {
-            Text("请等待所有回复结束，再保存角色设置。")
+        if current != original || model.primary.id != original.id {
+            Text("连接已在其他位置修改。请关闭后重新打开。")
+        } else if !model.tasks.isEmpty {
+            Text("请等待所有回复结束，再保存模型连接。")
         } else if affectedCount > 0 {
-            Text("配置已改变，保存后将撤销这个角色的 \(affectedCount) 项授权。")
+            Text("保存后将撤销原连接的 \(affectedCount) 项本机授权。")
                 .foregroundStyle(DeskPalette.warm)
-        } else if draft.role.trimmed.isEmpty {
-            Text("请在「角色信息」中填写角色名称。")
         } else if draft.configuration.executable.trimmed.isEmpty {
-            Text("请在「ACP 连接」中填写可执行文件。")
-        } else if model.isDemo {
-            Text("演示设置只保存在本机示例中。")
+            Text("请填写运行程序路径或恢复推荐配置。")
         } else {
-            Text("保存后从下一轮对话开始使用。")
-        }
-    }
-
-    @ViewBuilder private var profile: some View {
-        AgentLine("角色名称") {
-            TextField("例如，架构评审", text: $draft.role).accessibilityLabel("角色名称")
-        }
-        AgentLine("擅长") {
-            TextField("用一句话说明什么问题适合找它", text: $draft.summary, axis: .vertical)
-                .lineLimit(1...2).accessibilityLabel("擅长的工作")
-        }
-        AgentLine("工作原则") {
-            VStack(alignment: .leading, spacing: 6) {
-                AgentTextArea(text: $draft.soul, hint: "例如，先核对接口约定，区分已确认的结论和待验证的假设。", height: 81)
-                    .accessibilityLabel("角色的工作原则")
-                Text("这个角色会按照这些原则分析问题、组织答复。")
-                    .font(.system(size: 12)).foregroundStyle(DeskPalette.dim)
-            }
-        }
-        AgentLine("能力标签") {
-            TextField("例如，方案评审、性能分析、需求拆解", text: $skills)
-                .accessibilityLabel("能力标签，用顿号或逗号分隔")
-        }
-        AgentLine("运行程序") {
-            HStack(spacing: 10) {
-                Text(draft.provider.displayName)
-                Button("修改连接") { section = .connection }.buttonStyle(.link)
-            }
-        }
-        AgentLine("角色状态") {
-            HStack(spacing: 18) {
-                Toggle("启用", isOn: $draft.enabled).disabled(primary)
-                if primary {
-                    Text("当前主 Agent，切换主角色后才能停用").foregroundStyle(DeskPalette.dim)
-                } else if draft.isMine {
-                    Toggle("设为主 Agent", isOn: $asPrimary).disabled(!draft.enabled)
-                } else {
-                    Text("本机模拟角色，不会向团队发布").foregroundStyle(DeskPalette.dim)
-                }
-            }
-            .onChange(of: draft.enabled) { _, enabled in if !enabled { asPrimary = false } }
+            Text("仅使用你信任的程序。新连接会从下一轮对话生效。")
         }
     }
 
@@ -148,27 +93,6 @@ struct AgentEditor: View {
                 Spacer()
                 Button("恢复推荐配置") { apply(draft.provider.configuration) }
                     .help("恢复执行程序、启动参数和临时工作目录")
-            }
-        }
-        AgentLine("可执行文件") {
-            HStack {
-                TextField("程序名称或绝对路径", text: $draft.configuration.executable)
-                    .accessibilityLabel("ACP 可执行文件")
-                Button("选取…") { choosePath(directory: false) }.accessibilityLabel("选取可执行文件")
-            }
-        }
-        AgentLine("启动参数") {
-            AgentTextArea(text: $arguments, hint: "每行一个参数，不加引号。没有参数时留空。", height: 84, code: true)
-                .accessibilityLabel("启动参数，每行一个")
-        }
-        AgentLine("工作目录") {
-            HStack {
-                TextField("留空，每次使用独立的临时目录", text: Binding(
-                    get: { draft.configuration.workingDirectory ?? "" },
-                    set: { draft.configuration.workingDirectory = $0.trimmed.isEmpty ? nil : $0 }
-                ))
-                .accessibilityLabel("工作目录")
-                Button("选取…") { choosePath(directory: true) }.accessibilityLabel("选取工作目录")
             }
         }
         AgentLine("连接状态") {
@@ -188,6 +112,32 @@ struct AgentEditor: View {
                     .font(.system(size: 12)).foregroundStyle(DeskPalette.dim)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+        Divider()
+        DisclosureGroup("高级连接设置", isExpanded: $showAdvanced) {
+            VStack(alignment: .leading, spacing: 14) {
+                AgentLine("可执行文件") {
+                    HStack {
+                        TextField("程序名称或绝对路径", text: $draft.configuration.executable)
+                            .accessibilityLabel("ACP 可执行文件")
+                        Button("选取…") { choosePath(directory: false) }.accessibilityLabel("选取可执行文件")
+                    }
+                }
+                AgentLine("启动参数") {
+                    AgentTextArea(text: $arguments, hint: "每行一个参数，不加引号。没有参数时留空。", height: 84, code: true)
+                        .accessibilityLabel("启动参数，每行一个")
+                }
+                AgentLine("工作目录") {
+                    HStack {
+                        TextField("留空，每次使用独立的临时目录", text: Binding(
+                            get: { draft.configuration.workingDirectory ?? "" },
+                            set: { draft.configuration.workingDirectory = $0.trimmed.isEmpty ? nil : $0 }
+                        ))
+                        .accessibilityLabel("工作目录")
+                        Button("选取…") { choosePath(directory: true) }.accessibilityLabel("选取工作目录")
+                    }
+                }
+            }.padding(.top, 12)
         }
     }
 
@@ -259,48 +209,6 @@ struct AgentEditor: View {
         task?.cancel()
         task = nil
         check = .idle
-    }
-}
-
-struct PersonEditor: View {
-    @EnvironmentObject private var model: WorkspaceModel
-    @State private var name = ""
-    @State private var role = ""
-    @State private var summary = ""
-    @State private var provider: ACPProvider?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("添加本机成员").font(.system(size: 17, weight: .semibold))
-            LocalAgentHint()
-            Divider()
-            AgentLine("成员姓名") {
-                TextField("怎么称呼这位成员", text: $name).accessibilityLabel("成员姓名")
-            }
-            AgentLine("首个角色") {
-                TextField("例如，后端研发", text: $role).accessibilityLabel("首个角色")
-            }
-            AgentLine("擅长") {
-                TextField("例如，接口设计、数据一致性与故障排查", text: $summary)
-                    .accessibilityLabel("擅长的工作")
-            }
-            AgentLine("运行程序") {
-                AgentProviderPicker(provider: Binding(get: { provider ?? model.primary.provider }, set: { provider = $0 }))
-            }
-            Divider()
-            HStack {
-                Text("添加后，还可以为同一个人配置其他角色。")
-                    .font(.system(size: 12)).foregroundStyle(DeskPalette.dim)
-                Spacer()
-                Button("取消") { model.panel = nil }.keyboardShortcut(.cancelAction)
-                Button("添加") {
-                    model.addPerson(name, role: role, description: summary, provider: provider ?? model.primary.provider)
-                }
-                .disabled(name.trimmed.isEmpty || role.trimmed.isEmpty)
-                .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(24).frame(width: 610)
     }
 }
 

@@ -32,6 +32,11 @@ extension TeamCoordinator {
 
     func configureDiscovery() {
         guard let identity = settings, identity.isHost, let host, let hub else { return }
+        if model?.usesBro == true {
+            hub.setListing(nil)
+            host.configureDiscovery(visible: visibility != .hidden, listing: nil)
+            return
+        }
         let listing = visibility == .listed && projects.contains(where: { $0.id == identity.teamID })
             ? LANListing(teamID: identity.teamID, name: identity.name, project: identity.project, pin: host.pin)
             : nil
@@ -49,6 +54,7 @@ extension TeamCoordinator {
                 throw BroError.message("主机密钥已改变。请恢复原密钥，或解散旧团队后重新邀请。")
             }
             let router = TeamHub(team: info.identity, accounts: info.accounts, projects: info.directory(members: members))
+            router.migrationOnly = model.usesBro
             hub = router
             host = service
             configureDiscovery()
@@ -87,7 +93,8 @@ extension TeamCoordinator {
                 self.status = "服务未启动"
                 self.issue = message
             }
-            try service.start(name: info.identity.name, port: info.port, loopbackOnly: loopbackOnly)
+            let serviceName = model.usesBro ? "布洛迁移-" + info.identity.teamID : info.identity.name
+            try service.start(name: serviceName, port: info.port, loopbackOnly: loopbackOnly)
         } catch {
             resetNetwork()
             status = "服务未启动"
@@ -324,7 +331,7 @@ extension TeamCoordinator {
                 guard let self, self.generation == expected, !self.busy, !self.connected,
                       let found = items.first(where: { service in
                           if let listing = service.listing { return listing.teamID == local.identity.teamID && listing.pin == local.pin }
-                          return service.name == local.identity.name
+                          return service.name == local.identity.name || service.name == "布洛迁移-" + local.identity.teamID
                       }) else { return }
                 self.reconnectBrowser?.stop()
                 self.reconnectBrowser = nil

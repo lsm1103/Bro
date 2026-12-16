@@ -154,6 +154,7 @@ extension TeamCoordinator {
     }
 
     func pruneAuthorizations(previous: [TeamProject]? = nil) {
+        if model?.usesBro == true { return }
         guard let identity = settings else { return }
         // 即使两次上线之间完成了移出又重新加入，旧的个人授权也不得被新成员身份继承。
         func stillAllowed(_ person: String, in name: String) -> Bool {
@@ -185,6 +186,7 @@ struct MemberEditorRequest: Identifiable {
 
 extension WorkspaceModel {
     var managedProject: String {
+        if usesBro { return memberProject ?? (bro.project(named: session.project) != nil ? session.project : bro.projects.first?.name ?? "") }
         if let memberProject, team.project(memberProject) != nil { return memberProject }
         if team.project(session.project) != nil { return session.project }
         return team.defaultProject
@@ -193,6 +195,7 @@ extension WorkspaceModel {
     func openMembers(for name: String) {
         guard !isDemo, projects.contains(name) else { return }
         memberProject = name
+        if usesBro { page = .projects; return }
         guard let identity = team.settings else { page = .team; return }
         memberEditor = MemberEditorRequest(project: name, teamID: identity.teamID, original: team.project(name))
     }

@@ -18,6 +18,7 @@ struct SessionInspector: View {
     var body: some View {
         let messages = model.turnMessages
         let records = model.turnRecords
+        let scope = messages.first { $0.kind == .user }?.broProject ?? model.session.project
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Text("本次协作").font(.system(size: 14, weight: .semibold))
@@ -63,19 +64,22 @@ struct SessionInspector: View {
                 VStack(spacing: 10) {
                     Image(systemName: "bubble.left.and.bubble.right").font(.title2)
                     Text("还没有发起协作").fontWeight(.medium).foregroundStyle(DeskPalette.ink)
-                    Text("在对话框里提问，或用 @ 指定角色。\n发出的提问和回复会显示在这里。")
+                    Text("在对话框里提问，或用 @ 指定联系人。\n发出的提问和回复会显示在这里。")
                         .font(.callout).lineSpacing(4).multilineTextAlignment(.center)
                 }
                 .foregroundStyle(DeskPalette.dim)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Rectangle().fill(DeskPalette.divider).frame(height: 1)
-            Button { model.page = .grants } label: {
+            Button {
+                model.memberProject = scope
+                model.page = .grants
+            } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "checkmark.shield")
                     Text("共享授权")
                     Spacer()
-                    Text(model.session.project).lineLimit(1)
+                    Text(scope.isEmpty ? "个人资料" : scope).lineLimit(1)
                     Image(systemName: "chevron.right").font(.caption2)
                 }.padding(.horizontal, 9).frame(height: 32)
                 .font(.system(size: 12)).foregroundStyle(DeskPalette.soft)
@@ -111,6 +115,10 @@ struct SessionInspector: View {
                 .disabled(questions.count < 2)
                 .fixedSize().help("切换要查看的轮次")
             }.foregroundStyle(DeskPalette.dim)
+            if let scope = question.broProject {
+                Label(scope.isEmpty ? "联系人直问" : scope, systemImage: scope.isEmpty ? "person" : "folder")
+                    .font(.system(size: 11.5)).foregroundStyle(DeskPalette.dim).lineLimit(1)
+            }
             Text(verbatim: question.text).font(.system(size: 13, weight: .medium))
                 .lineSpacing(4).lineLimit(3).help(question.text).textSelection(.enabled)
         }.padding(.horizontal, 19)
@@ -152,11 +160,11 @@ private struct InspectorReply: View {
     var body: some View {
         let profile = model.agent(message.authorID)
         let conclusion = message.kind == .answer && message.mode != .direct
-        let name = message.authorLabel ?? profile?.label ?? "未命名角色"
+        let name = message.authorLabel ?? profile?.label ?? "参与者"
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
                 DeskAvatar(agent: profile, size: 21)
-                Text(message.authorID == CodexService.hostID ? (message.authorLabel ?? "Codex · 主持") + "结论" : conclusion ? "主 Agent 的结论" : name)
+                Text(message.authorID == CodexService.hostID ? (message.authorLabel ?? "Codex · 主持") + "结论" : conclusion ? "我的布洛的结论" : name)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1).help(name)
                 Spacer(minLength: 2)
