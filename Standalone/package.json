@@ -1,0 +1,23 @@
+{
+  "name": "bro-standalone",
+  "private": true,
+  "type": "module",
+  "version": "0.8.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build": "node build.js"
+  },
+  "dependencies": {
+    "@peculiar/x509": "3.1.0",
+    "ajv": "8.20.0",
+    "bonjour-service": "1.4.4",
+    "reflect-metadata": "0.2.2"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "prettier": "3.10.3"
+  }
+}
