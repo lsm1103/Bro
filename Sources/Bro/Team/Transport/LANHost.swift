@@ -1,6 +1,43 @@
 import Foundation
 import Network
 import Security
+import CryptoKit
+
+/// 只有管理员主动选择「可申请」才发布这些字段。目录里没有成员或邀请凭据。
+struct LANListing: Hashable {
+    let teamID: String
+    let name: String
+    let project: String
+    let pin: String
+
+    init?(teamID: String, name: String, project: String, pin: String) {
+        func valid(_ text: String, limit: Int, bytes: Int) -> Bool {
+            !text.isEmpty && text.utf8.count <= bytes && text.count <= limit &&
+            text == text.trimmingCharacters(in: .whitespacesAndNewlines) &&
+            !text.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) }
+        }
+        guard UUID(uuidString: teamID) != nil, valid(name, limit: 24, bytes: 63),
+              valid(project, limit: 48, bytes: 240), pin.utf8.count == 64,
+              pin.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        self.teamID = teamID
+        self.name = name
+        self.project = project
+        self.pin = pin
+    }
+
+    var fields: [String: String] { ["v":"6", "team":teamID, "name":name, "project":project, "pin":pin] }
+
+    init?(_ txt: [String: String]) {
+        guard txt["v"] == "6", let id = txt["team"], let name = txt["name"],
+              let project = txt["project"], let pin = txt["pin"] else { return nil }
+        self.init(teamID: id, name: name, project: project, pin: pin)
+    }
+
+    var selectionID: String {
+        let input = [teamID, name, project, pin].joined(separator: "\n")
+        return SHA256.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
 
 @MainActor
 final class LANHost: NSObject, NetServiceDelegate {
@@ -12,6 +49,10 @@ final class LANHost: NSObject, NetServiceDelegate {
     private let identity: LANIdentity
     private var listener: NWListener?
     private var advertisement: NetService?
+    private var serviceName = ""
+    private var discoverable = true
+    private var listing: LANListing?
+    private var advertisedPort: UInt16?
     private var connections: [UUID: LANChannel] = [:]
 
     init(directory: URL) throws {
@@ -27,6 +68,7 @@ final class LANHost: NSObject, NetServiceDelegate {
               let port = NWEndpoint.Port(rawValue: port)
         else { throw LANError("请提供简短的团队名称和有效端口。") }
         let tls = LANChannel.tlsOptions()
+        serviceName = service
         sec_protocol_options_set_local_identity(tls.securityProtocolOptions, identity.value)
         let parameters = LANChannel.parameters(tls: tls)
         parameters.acceptLocalOnly = true
@@ -50,7 +92,10 @@ final class LANHost: NSObject, NetServiceDelegate {
                 switch state {
                 case .ready:
                     guard let actual = server.port?.rawValue else { return }
-                    if !loopbackOnly { self.advertise(service, port: actual) }
+                    if !loopbackOnly {
+                        self.advertisedPort = actual
+                        self.advertiseIfNeeded()
+                    }
                     self.onReady?(actual)
                 case .failed, .cancelled:
                     self.stop()
@@ -65,9 +110,30 @@ final class LANHost: NSObject, NetServiceDelegate {
     }
 
     /// 分开监听与发布。系统禁止发布 Bonjour 时，已获准直连的客户端仍可使用邀请地址。
-    private func advertise(_ name: String, port: UInt16) {
-        guard advertisement == nil else { return }
-        let publication = NetService(domain: "local.", type: LANService.kind + ".", name: name, port: Int32(port))
+    func configureDiscovery(visible: Bool, listing: LANListing?) {
+        guard discoverable != visible || self.listing != listing else { return }
+        discoverable = visible
+        self.listing = listing
+        withdraw()
+        advertiseIfNeeded()
+    }
+
+    private func withdraw() {
+        advertisement?.delegate = nil
+        advertisement?.stop()
+        advertisement = nil
+    }
+
+    private func advertiseIfNeeded() {
+        guard discoverable, advertisement == nil, let port = advertisedPort else { return }
+        let publication = NetService(domain: "local.", type: LANService.kind + ".", name: serviceName, port: Int32(port))
+        if let listing {
+            let txt = NetService.data(fromTXTRecord: listing.fields.mapValues { Data($0.utf8) })
+            guard publication.setTXTRecord(txt) else {
+                onNotice?("项目未能在附近显示，仍可通过邀请加入。")
+                return
+            }
+        }
         advertisement = publication
         publication.delegate = self
         publication.includesPeerToPeer = false
@@ -96,9 +162,8 @@ final class LANHost: NSObject, NetServiceDelegate {
     }
 
     func stop() {
-        advertisement?.delegate = nil
-        advertisement?.stop()
-        advertisement = nil
+        advertisedPort = nil
+        withdraw()
         listener?.cancel()
         listener = nil
         let current = Array(connections.values)
@@ -116,9 +181,10 @@ struct LANService: Identifiable, Hashable {
     static let kind = "_bro-team._tcp"
     let name: String
     let endpoint: NWEndpoint
-    var id: String { name }
+    let listing: LANListing?
+    var id: String { listing?.selectionID ?? name }
 
-    fileprivate init?(_ endpoint: NWEndpoint) {
+    init?(_ endpoint: NWEndpoint, metadata: [String: String] = [:]) {
         guard case let .service(name, type, domain, _) = endpoint,
               type == Self.kind || type == Self.kind + ".",
               domain == "local." || domain == "local",
@@ -127,6 +193,7 @@ struct LANService: Identifiable, Hashable {
         else { return nil }
         self.name = name
         self.endpoint = endpoint
+        self.listing = LANListing(metadata)
     }
 }
 
@@ -140,14 +207,16 @@ final class LANDiscovery {
 
     func start() throws {
         guard browser == nil else { return }
-        let browser = NWBrowser(for: .bonjour(type: LANService.kind, domain: "local."), using: .tcp)
+        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: LANService.kind, domain: "local."), using: .tcp)
         self.browser = browser
         browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
             MainActor.assumeIsolated {
                 guard let self, let browser, self.browser === browser else { return }
                 var teams: [String: LANService] = [:]
                 for result in results {
-                    guard let team = LANService(result.endpoint) else { continue }
+                    var fields: [String: String] = [:]
+                    if case let .bonjour(txt) = result.metadata { fields = txt.dictionary }
+                    guard let team = LANService(result.endpoint, metadata: fields) else { continue }
                     teams[team.id] = team
                     if teams.count >= 128 { break }
                 }

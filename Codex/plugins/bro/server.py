@@ -15,10 +15,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = pathlib.Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location("bro_panel", ROOT / "panel.py")
-panel = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(panel)
-VERSION = json.loads((ROOT / "plugin.json").read_text())["version"]
+HOST = (ROOT / "host.txt").read_text().strip() if (ROOT / "host.txt").is_file() else "codex"
+HOST_NAME = {"codex": "Codex", "claude": "Claude Code", "antigravity": "Antigravity"}[HOST]
+if HOST == "codex":
+    spec = importlib.util.spec_from_file_location("bro_panel", ROOT / "panel.py")
+    panel = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(panel)
+manifest = ROOT / (".claude-plugin/plugin.json" if HOST == "claude" else "plugin.json")
+VERSION = json.loads(manifest.read_text())["version"]
 BRIDGE = pathlib.Path.home() / "Library/Application Support/Bro/Bridge/bro.sock"
 MIME = "text/html;profile=mcp-app"
 VIEWS = {"workspace": "布洛", "thread": "本次协作", "answer": "布洛答复"}
@@ -94,6 +98,7 @@ LINK = obj({"from": string("来源角色编号"), "to": string("接收角色编�
            "from", "to", "quote")
 CONTROL_FIELDS = {k: {"type": "string", "maxLength": n, "minLength":0} for k, n in {
     "id":200,"name":96,"display":96,"address":280,"kind":36,"version":128,"code":6,"previous":64,
+    "broName":96,"visibility":16,
     "project":160,"confirmation":96,"confirmed":5,"enabled":5,"primary":5,"title":180,
     "excerpt":12000,"member":100,"answer":2000,"summary":240,"body":12000,"provider":40,
     "skills":600,"soul":5000,"work":16,"other":16,"files":16,"personal":16,"purpose":600}.items()}
@@ -113,6 +118,7 @@ TOOLS = [
     tool("bro_inspect", "布洛页面详情", "仅供用户在布洛管理页查看资料和记录。", control_schema("state","detail"), private=True),
     tool("bro_manage", "管理我的布洛", "仅由用户在布洛管理页点击操作。", control_schema(
         "connect","disconnect","project","saveNote","deleteNote","agent","index","create","discover","join",
+        "applyNearby","confirmNearby","visibility","broName",
         "cancelJoin","copyInvite","cancelInvite","decide","remove","leave","network","pause","auto","publish",
         "share","policy","revokeShare","revokeRule","revokeLocal","reply","reject"), private=True, reads=False),
     tool("bro_status", "布洛工作伙伴", "查看已加入团队、所属项目、成员在线情况与可用角色。直接问同事本人时选 contact=true，无需预先发布角色。远端仅限所属项目。",
@@ -132,6 +138,14 @@ TOOLS = [
     tool("bro_open", "在布洛中打开", "用户要打开本机布洛时，前往工作区、会话、角色、团队、知识库、共享授权或读取记录。仅导航。",
          obj(dict(BASE, page=PAGE), "page"), reads=False),
 ]
+if HOST != "codex":
+    VIEWS = {}
+    TOOLS = [t for t in TOOLS if t["name"] in {
+        "bro_status", "bro_ask", "bro_relay", "bro_finish", "bro_session", "bro_open"
+    }]
+    for t in TOOLS:
+        t.pop("_meta", None)
+        t["description"] = t["description"].replace("Codex", HOST_NAME)
 SCHEMAS = {t["name"]: t["inputSchema"] for t in TOOLS}
 
 
@@ -167,7 +181,8 @@ def scope(meta):
     for name in ("openai/session", "openai/threadId", "openai/conversationId", "threadId", "thread_id"):
         identity = meta.get(name)
         if isinstance(identity, str) and 8 <= len(identity) <= 256:
-            return hashlib.sha256(("bro.thread.1:" + identity).encode()).hexdigest()
+            prefix = "bro.thread.1:" if HOST == "codex" else "bro.thread.1:" + HOST + ":"
+            return hashlib.sha256((prefix + identity).encode()).hexdigest()
     return None
 
 
@@ -195,7 +210,7 @@ def bridge(data, pending=None):
                 raise Problem(result["error"])
             return result
     except (FileNotFoundError, ConnectionRefusedError):
-        raise Disconnected("请打开本机布洛 0.5。初次连接时确认一次，以后即可在 Codex 内管理。")
+        raise Disconnected("请打开本机布洛，在设置中允许本机 " + HOST_NAME + " 连接。")
     except socket.timeout:
         raise Problem("本次等待已超时，请先查看布洛中的记录，勿重复发送。")
     except (OSError, ValueError):
@@ -212,7 +227,7 @@ def result_text(data):
         if data.get("missing"):
             lines.append("未回复  " + "、".join(data["missing"]))
         if data.get("conclusion"):
-            lines.append("Codex · 主持\n" + data["conclusion"])
+            lines.append(HOST_NAME + " · 主持\n" + data["conclusion"])
         return "\n\n".join(lines)
     return data.get("message") or "布洛已连接"
 
@@ -268,6 +283,8 @@ def invoke(params, pending=None):
         command = "workspace" if args["view"] == "workspace" else "thread"
     payload = {k: v for k, v in args.items() if k != "view"}
     payload.update(action=command, scope=scope(meta))
+    if HOST != "codex":
+        payload["pluginHost"] = HOST
     if name == "bro_panel":
         observe("panel " + args["view"])
         url = fallback(args["view"], payload)
@@ -316,7 +333,10 @@ def invoke(params, pending=None):
         refs = {k: data[k] for k in ("session", "turn", "mode") if k in data}
         refs["relay"] = [r["id"] for r in data["replies"] if r.get("audience") == "selected"]
         text += "\n\n" + json.dumps(refs, ensure_ascii=False)
-    return {"content": [{"type": "text", "text": text}], "structuredContent": data, "_meta": ui_meta}
+    response = {"content": [{"type": "text", "text": text}], "structuredContent": data}
+    if HOST == "codex":
+        response["_meta"] = ui_meta
+    return response
 
 
 def resource(view):
@@ -347,7 +367,7 @@ def dispatch(req):
     if method == "initialize":
         requested = params.get("protocolVersion")
         version = requested if requested in ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25") else "2025-11-25"
-        return {"protocolVersion": version, "capabilities": {"tools": {}, "resources": {}},
+        return {"protocolVersion": version, "capabilities": {"tools": {}, "resources": {}} if VIEWS else {"tools": {}},
                 "serverInfo": {"name": "bro", "title": "布洛", "version": VERSION, "icons": ICONS}}
     if method == "ping":
         return {}

@@ -19,11 +19,31 @@ final class TeamCoordinator: ObservableObject {
     @Published var invite = ""
     @Published var inviteExpiry: Date?
     @Published var joinCode = ""
+    @Published var applyingTo: LANListing?
+    @Published var applicantConfirmed = false
     var settings: TeamIdentity? { local?.identity }
     var published: Set<String> { Set(local?.publications.keys.map { $0 } ?? []) }
     var paused: Bool { local?.paused ?? false }
     var autoConsult: Bool { local?.autoConsult ?? false }
     var policy: ProjectPolicy { local?.projectPolicy ?? .unconfirmed }
+    var visibility: GroupVisibility { local?.groupVisibility ?? .invitation }
+    var broName: String { local?.effectiveName ?? "" }
+
+    func setBroName(_ raw: String) throws {
+        guard raw.isEmpty || TeamCheck.line(raw, max: 24) else {
+            throw BroError.message("布洛名字请用 1 至 24 个字，留空使用默认名字。")
+        }
+        guard change({ $0.broName = raw.isEmpty ? nil : raw }) else {
+            throw BroError.message("未能保存名字，请先加入项目组。")
+        }
+        updatePublications()
+    }
+
+    func setVisibility(_ value: GroupVisibility) throws {
+        guard settings?.isHost == true else { throw BroError.message("只有本机管理员可以设置项目组的可见范围。") }
+        guard change({ $0.visibility = value }) else { throw BroError.message("可见范围未保存。") }
+        configureDiscovery()
+    }
     func usesProjectPolicy(_ id: String) -> Bool {
         id == TeamRole.contactID || local?.projectRoles?.contains(id) == true
     }
@@ -90,7 +110,7 @@ final class TeamCoordinator: ObservableObject {
         let me = info.identity
         return [TeamMember(id: me.memberID, name: me.displayName, online: false, isHost: me.isHost,
                            paused: info.paused, roles: publishedDirectory)] + info.accounts.map {
-            TeamMember(id: $0.id, name: $0.name, online: false, isHost: false, paused: false, roles: [])
+            TeamMember(id: $0.id, name: $0.name, online: false, isHost: false, paused: false, roles: [], savedBroName: $0.broName)
         }
     }
 
@@ -112,17 +132,20 @@ final class TeamCoordinator: ObservableObject {
         catch { issue = "团队设置未保存，已中止此次更改。"; return false }
     }
 
-    func create(name: String, project: String, displayName: String, policy: ProjectPolicy = ProjectPolicy()) {
+    func create(name: String, project: String, displayName: String, policy: ProjectPolicy = ProjectPolicy(),
+                broName: String = "", visibility: GroupVisibility = .listed) {
         guard active, !busy, local == nil else { return }
+        guard broName.isEmpty || TeamCheck.line(broName, max: 24) else { issue = "布洛名字最多 24 字。"; return }
         guard TeamCheck.line(name, max: 24), name.utf8.count <= 63,
-              TeamCheck.line(project, max: 48), TeamCheck.line(displayName, max: 24) else {
+              TeamCheck.line(project, max: 48), project.utf8.count <= 240, TeamCheck.line(displayName, max: 24) else {
             issue = "请填写单行团队名、项目名和显示名。团队名最多 24 字、63 字节。"
             return
         }
         stopBrowsing()
         let identity = TeamIdentity(teamID: UUID().uuidString, name: name, project: project,
                                     memberID: UUID().uuidString, displayName: displayName, isHost: true)
-        let state = TeamLocalState(identity: identity, address: Self.localAddress(), port: 0, pin: "", projectPolicy: policy)
+        let state = TeamLocalState(identity: identity, address: Self.localAddress(), port: 0, pin: "",
+                                   projectPolicy: policy, broName: broName.isEmpty ? nil : broName, visibility: visibility)
         do {
             try persist(state)
             members = fallbackMembers(state)
@@ -168,6 +191,8 @@ final class TeamCoordinator: ObservableObject {
         cancelInvite()
         pending = []
         joinCode = ""
+        applyingTo = nil
+        applicantConfirmed = false
         busy = false
         connected = false
         desk.cancelAll()
@@ -242,6 +267,7 @@ final class TeamCoordinator: ObservableObject {
         let roles = ownRoles
         // 旧客户端最多理解 16 项。保留已发布的既有角色，避免升级时静默下架。
         var contact = TeamRole.contact
+        contact.broName = local?.broName
         contact.allowsProjectAI = policy.work == .automatic
         contact.summary = "本项目 · " + policy.work.title
         return roles.count < 16 ? roles + [contact] : roles

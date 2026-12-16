@@ -18,9 +18,12 @@ struct TeamMember: Codable, Identifiable, Hashable {
     var isHost: Bool
     var paused: Bool
     var roles: [TeamRole]
+    var savedBroName: String?
+    var broName: String { roles.first(where: \.isContact)?.broName ?? savedBroName ?? "\(name)的布洛" }
 
     var valid: Bool {
         UUID(uuidString: id) != nil && TeamCheck.line(name, max: 24) && TeamCheck.valid(roles)
+            && (savedBroName == nil || TeamCheck.line(savedBroName ?? "", max: 24))
     }
 }
 
@@ -34,12 +37,15 @@ struct TeamRole: Codable, Identifiable, Hashable {
     var summary: String
     var revision: Int = 1
     var allowsProjectAI: Bool?
+    var broName: String?
 }
 
 struct TeamJoinRequest: Identifiable, Hashable {
     var id: String
     var name: String
     var code: String
+    var nearby = false
+    var approved = false
 }
 
 struct TeamInquiry: Codable, Hashable, Identifiable {
@@ -77,7 +83,8 @@ enum TeamCheck {
         roles.count <= 16 && Set(roles.map(\.id)).count == roles.count && roles.allSatisfy {
             (1...58).contains($0.id.utf8.count) && $0.id.utf8.allSatisfy {
                 (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
-            } && line($0.role, max: 48) && $0.revision > 0 && ($0.summary.isEmpty || line($0.summary, max: 240))
+            } && line($0.role, max: 48) && $0.revision > 0 && ($0.summary.isEmpty || line($0.summary, max: 240)) &&
+            ($0.broName == nil || ($0.isContact && line($0.broName ?? "", max: 24)))
         }
     }
 
@@ -95,6 +102,25 @@ struct TeamAccount: Codable, Equatable {
     var id: String
     var name: String
     var key: Data
+    var broName: String?
+}
+
+enum GroupVisibility: String, Codable, CaseIterable {
+    case listed, invitation, hidden
+    var title: String {
+        switch self {
+        case .listed: return "可申请加入"
+        case .invitation: return "只显示团队名"
+        case .hidden: return "隐藏项目组"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .listed: return "附近的人可见团队名和项目名。双方核对号码并同意后，才能看到成员。"
+        case .invitation: return "附近的人只看得到团队名，加入需要一次性邀请。"
+        case .hidden: return "不在附近显示。新成员凭邀请加入，已加入的成员仍可连接。"
+        }
+    }
 }
 
 struct TeamLocalState: Codable {
@@ -111,6 +137,10 @@ struct TeamLocalState: Codable {
     var autoConsult = false
     var projectPolicy: ProjectPolicy?
     var projectRoles: Set<String>?
+    var broName: String?
+    var visibility: GroupVisibility?
+    var groupVisibility: GroupVisibility { visibility ?? .invitation }
+    var effectiveName: String { broName ?? "\(identity.displayName)的布洛" }
 }
 
 struct TeamInvite: Codable {
@@ -152,12 +182,28 @@ struct TeamClaim: Codable {
     static func signedBytes(teamID: String, challenge: Data, memberID: String?, name: String) -> Data {
         Data("bro-lan-4\n\(teamID)\n\(memberID ?? "")\n\(name)\n".utf8) + challenge
     }
+
+    static func nearbyBytes(_ listing: LANListing, challenge: Data, name: String) -> Data {
+        Data("bro-nearby-6\n\(listing.selectionID)\n\(name)\n".utf8) + challenge
+    }
+
+    // 主机先承诺随机数，收到设备签名后才揭示随机数。两台设备分别计算核对码。
+    static func commitment(_ salt: Data) -> Data { Data(SHA256.hash(data: salt)) }
+
+    static func checkCode(salt: Data, proof: Data) -> String {
+        let digest = SHA256.hash(data: Data("bro-pair-6\n".utf8) + salt + proof)
+        let value = digest.prefix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+        return String(format: "%06d", Int(value % 1_000_000))
+    }
 }
 
 /// 编码边界只包含一个独立子问题和一个受限答复，不接受远程路径、命令、授权或调用配置。
 enum TeamFrame: Codable {
     case challenge(teamID: String, nonce: Data)
     case claim(TeamClaim)
+    case applyNearby(TeamClaim)
+    case nearbyReview(salt: Data)
+    case confirmNearby
     case waiting(code: String)
     case welcome(TeamIdentity)
     case refused(String)

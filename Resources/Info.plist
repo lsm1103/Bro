@@ -9,11 +9,11 @@
   <key>CFBundleIdentifier</key>
   <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
   <key>CFBundleVersion</key>
-  <string>7</string>
+  <string>8</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.5.1</string>
+  <string>0.6.0</string>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>布洛在同一局域网内发现或发布团队服务，验证邀请后传递获准的咨询与答复。</string>
+  <string>布洛在同一局域网内发现或展示项目组，双方确认入组后传递获准的咨询与答复。</string>
   <key>NSBonjourServices</key>
   <array><string>_bro-team._tcp</string></array>
   <key>CFBundleDevelopmentRegion</key>

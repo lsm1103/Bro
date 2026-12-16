@@ -6,6 +6,8 @@ struct TeamDirectory: View {
     let identity: TeamIdentity
     @Binding var area: TeamArea
     @State private var confirmation: Decision?
+    @State private var editingName = false
+    @State private var customName = ""
 
     private enum Decision: Identifiable {
         case admit(TeamJoinRequest), remove(TeamMember), leave, stop, auto
@@ -58,6 +60,7 @@ struct TeamDirectory: View {
                 Text(identity.isHost ? "服务启动后，同事可用一次性邀请申请加入。" : "请确认管理员的 Mac 正在运行布洛，并与这台 Mac 连接同一局域网。")
                     .teamCaption()
             }
+            preferences
             roster
             if team.connected {
                 Toggle(isOn: Binding(get: { team.autoConsult }, set: { enabled in
@@ -90,6 +93,35 @@ struct TeamDirectory: View {
         .accessibilityLabel("团队选项").help("团队选项")
     }
 
+    private var preferences: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Label("我的布洛", systemImage: "person.crop.circle")
+                if editingName {
+                    TextField("选填，最多 24 字", text: $customName).textFieldStyle(.roundedBorder)
+                    Button("取消") { editingName = false }
+                    Button("保存") {
+                        do { try team.setBroName(customName.trimmed); editingName = false }
+                        catch { team.issue = error.localizedDescription }
+                    }
+                } else {
+                    Text(verbatim: team.broName).foregroundStyle(DeskPalette.soft)
+                    Spacer()
+                    Button("改名") { customName = team.local?.broName ?? ""; editingName = true }
+                }
+            }
+            if identity.isHost {
+                Picker("附近可见", selection: Binding(get: { team.visibility }, set: { value in
+                    do { try team.setVisibility(value) }
+                    catch { team.issue = error.localizedDescription }
+                })) {
+                    ForEach(GroupVisibility.allCases, id: \.self) { Text($0.title).tag($0) }
+                }.fixedSize()
+                Text(team.visibility.detail).teamCaption()
+            }
+        }.padding(14).background(DeskPalette.rail, in: RoundedRectangle(cornerRadius: 12))
+    }
+
     private var requests: some View {
         VStack(alignment: .leading, spacing: 11) {
             Label("申请加入", systemImage: "person.badge.clock")
@@ -101,7 +133,8 @@ struct TeamDirectory: View {
                     Text(verbatim: request.code).font(.system(size: 16, weight: .medium, design: .monospaced)).tracking(2)
                     Spacer(minLength: 0)
                     Button("拒绝") { team.decide(request.id, approve: false) }
-                    Button("核对并通过") { confirmation = .admit(request) }.buttonStyle(TeamActionStyle())
+                    if request.approved { Text("等待对方确认").teamCaption() }
+                    else { Button("核对并通过") { confirmation = .admit(request) }.buttonStyle(TeamActionStyle()) }
                 }
             }
         }
@@ -151,13 +184,13 @@ struct TeamDirectory: View {
                     }
                 }.frame(minHeight: 24)
                 if member.roles.isEmpty {
-                    Text(online ? "对方暂无提问入口。双方更新到 0.5 后可直接提问。" : "对方上线后可查看提问方式。")
+                    Text(online ? "对方暂无提问入口，请确认两边都已更新布洛。" : "\(member.broName) · 对方上线后可提问。")
                         .teamCaption()
                 }
                 ForEach(member.roles, id: \.id) { role in
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(verbatim: role.role).font(.system(size: 13, weight: .medium))
+                            Text(verbatim: role.isContact ? member.broName + " · 项目问答" : role.role).font(.system(size: 13, weight: .medium))
                                 .lineLimit(1).help(role.role)
                             if !role.summary.isEmpty {
                                 Text(verbatim: role.summary).font(.system(size: 12)).foregroundStyle(DeskPalette.soft)

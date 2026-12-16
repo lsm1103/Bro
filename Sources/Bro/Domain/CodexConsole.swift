@@ -97,17 +97,34 @@ extension CodexService {
             guard let work = ProjectPolicy.Work(rawValue: input.fields["work"] ?? "automatic") else { throw staleConsole }
             return ProjectPolicy(work: work)
         }
+        func chosenName() throws -> String { try input.text("broName", max: 24, optional: true) }
         switch input.op {
         case "create":
-            guard team.local == nil, !team.busy else { throw staleConsole }
+            guard team.local == nil, !team.busy,
+                  let visibility = GroupVisibility(rawValue: input.fields["visibility"] ?? "invitation") else { throw staleConsole }
             team.create(name: try input.text("name", max: 24), project: try input.text("project", max: 48),
-                        displayName: try input.text("display", max: 24), policy: try initialPolicy())
+                        displayName: try input.text("display", max: 24), policy: try initialPolicy(),
+                        broName: try chosenName(), visibility: visibility)
+        case "visibility":
+            guard id == team.settings?.teamID, team.settings?.isHost == true,
+                  let visibility = GroupVisibility(rawValue: try input.text("visibility")) else { throw staleConsole }
+            try team.setVisibility(visibility)
+        case "broName":
+            guard id == team.settings?.memberID else { throw staleConsole }
+            try team.setBroName(try chosenName())
+        case "applyNearby":
+            guard team.local == nil, !team.busy else { throw staleConsole }
+            team.applyNearby(id: id, displayName: try input.text("display", max: 24),
+                             policy: try initialPolicy(), broName: try chosenName())
+        case "confirmNearby":
+            guard team.local == nil, team.busy, team.applyingTo?.selectionID == id else { throw staleConsole }
+            team.confirmApplication(code: try input.text("code", max: 6))
         case "discover":
             guard team.local == nil else { throw staleConsole }
             if try input.flag() { team.browse() } else { team.stopBrowsing() }
         case "join":
             guard team.local == nil, !team.busy else { throw staleConsole }
-            let service = team.nearby.first { $0.id == id }
+            let service = team.nearby.first { $0.id == id || $0.name == id }
             guard id.isEmpty || service != nil else { throw staleConsole }
             let name = try input.text("display", max: 24)
             // 邀请从本机剪贴板直接进入客户端，不经模型、组件参数或聊天输入框。
@@ -115,7 +132,8 @@ extension CodexService {
                 throw BroError.message("请先复制管理员发来的完整布洛邀请，再点申请。")
             }
             team.join(invite: invite, displayName: name, service: service,
-                      address: try input.text("address", max: 280, optional: true), policy: try initialPolicy())
+                      address: try input.text("address", max: 280, optional: true), policy: try initialPolicy(),
+                      broName: try chosenName())
         case "cancelJoin":
             guard team.settings == nil, team.busy else { throw staleConsole }
             team.resetNetwork()

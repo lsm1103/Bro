@@ -10,6 +10,7 @@ window.broConsole=(()=>{
   });
   const labels={team:"团队成员",projects:"我的项目",agents:"我的 Agent",knowledge:"知识库",grants:"共享授权",audit:"读取记录",settings:"设置"};
   let pageKey="team",filter="",group="all",project="",dialog=null,saving=false,connecting=false,activeContext="",timer,sequence=0;
+  let discoveryContext="";
   const text=(s,c="subtle")=>el("p",c,s);
   const muted=s=>text(s,"muted");
   const row=(...xs)=>el("div","row",...xs);
@@ -76,7 +77,7 @@ window.broConsole=(()=>{
     const n=dialog.querySelector(".form-error");n.textContent=msg;n.hidden=false;
   }
   function reset(){
-    close();sequence++;activeContext="";pageKey="team";filter="";group="all";project="";connecting=false;
+    close();sequence++;discoveryContext="";activeContext="";pageKey="team";filter="";group="all";project="";connecting=false;
   }
   function before(d){
     if(activeContext&&activeContext!==d.context)reset();
@@ -118,6 +119,10 @@ window.broConsole=(()=>{
     await refresh();
   }
   function choose(key,nextGroup="all",p=""){
+    if(key!=="team"&&team()?.browsing&&!team().id&&!team().busy){
+      discoveryContext="";
+      change("discover",{enabled:false});
+    }
     pageKey=key;filter="";group=nextGroup;project=p;draw(data);
     window.scrollTo({top:0});
     root.querySelector('nav [aria-current]')?.scrollIntoView({block:"nearest",inline:"nearest"});
@@ -126,7 +131,7 @@ window.broConsole=(()=>{
     if(!d.managed){
       const block=empty("连接这台 Mac 上的布洛","确认一次后，你可以在 Codex 内加入团队、点名提问和管理知识。个人资料默认不共享。",
         strong("连接我的工作区",connect,"open"));
-      block.append(muted("请在布洛 0.5 的窗口中确认。随时可在设置里关闭。"));
+      block.append(muted("请在布洛客户端窗口中确认。随时可在设置里关闭。"));
       return el("div","workspace console",block);
     }
     const t=d.team;
@@ -173,7 +178,7 @@ window.broConsole=(()=>{
     function render(){
       const q=filter.trim().toLocaleLowerCase();
       const visible=items.filter(x=> (!options.projects||!project||x.project===project) &&
-        (!q||[x.title,x.role,x.name,x.person,x.question,x.recipient,x.trigger,x.summary,x.project,x.source,x.method,x.status,
+        (!q||[x.title,x.role,x.name,x.broName,x.person,x.question,x.recipient,x.trigger,x.summary,x.project,x.source,x.method,x.status,
           ...(x.roles||[]).map(r=>r.role+" "+r.summary)].join(" ").toLocaleLowerCase().includes(q)));
       holder.replaceChildren(...visible.map(drawItem));
       if(!visible.length)holder.append(empty(q?"没找到匹配项":description,q?"试试同事名字、角色或项目名。":"",options.emptyAction));
@@ -194,16 +199,29 @@ window.broConsole=(()=>{
   function teamPage(n){
     const t=team();
     if(!t.id){
-      heading(n,"在同一局域网内，连接同事创建的工作项目。");
       if(t.busy){
+        discoveryContext="";
+        heading(n,t.applyingProject?("正在申请加入「"+t.applyingProject+"」"):"正在用邀请加入团队");
         const panel=stack(el("h2","",t.joinCode?"与管理员核对六位号码":"正在验证团队身份"),
-          t.joinCode?el("div","digits",t.joinCode):null,text(t.status),action("取消申请",()=>change("cancelJoin")));
+          t.joinCode?el("div","digits",t.joinCode):null,text(t.status),
+          t.joinCode&&t.applying&&!t.confirmed?strong("号码一致，确认加入",()=>change("confirmNearby",{id:t.applying,code:t.joinCode})):null,
+          action("取消申请",()=>change("cancelJoin")));
         n.append(el("div","intro",panel));return;
       }
-      n.append(el("section","intro",
-        el("div","big-icon",icon("team")),el("h2","","加入同事的团队"),
-        text("先复制同事私发的邀请。加入后可以直接收发问题，历史对话和知识仍留在本机。"),
-        row(strong("加入团队",()=>change("discover",{enabled:true},"",joinForm),"team"),action("创建团队",createForm,"plus"))));
+      if(discoveryContext!==activeContext&&!document.hidden){
+        discoveryContext=activeContext;
+        if(!t.browsing)queueMicrotask(()=>{if(!document.hidden&&pageKey==="team"&&team()===t&&!dialog)change("discover",{enabled:true})});
+      }
+      heading(n,"在附近选一个项目组。双方核对号码后，就能看到成员、点名提问。",
+        action("用邀请加入",()=>joinForm(),"copy"),action("创建项目组",createForm,"plus"));
+      n.append(spread(el("h2","section-title","附近的项目组"),action(t.browsing?"停止查找":"重新查找",()=>change("discover",{enabled:!t.browsing}))));
+      const groups=t.nearbyProjects||(t.nearby||[]).map(name=>({id:name,name,canApply:false}));
+      if(!groups.length)n.append(empty(t.browsing?"正在查找附近的布洛项目组…":"暂时没有项目组",
+        "请连接同一局域网并允许访问本地网络。隐藏的项目组可用管理员私发的邀请加入。"));
+      for(const g of groups)n.append(el("div","item",el("div","idIcon",icon("projects")),
+        lead(g.project||g.name,g.canApply?g.name+" · 双方确认后加入":"只显示团队名 · 需要一次性邀请"),
+        g.canApply?strong("申请加入",()=>joinForm(g)):action("用邀请加入",()=>joinForm(g))));
+      n.append(el("div","foot",icon("team"),text("只查找管理员选择展示的项目。加入前看不到成员名单，加入后也不会自动共享文件或历史对话。","muted")));
       return;
     }
     const online=t.members.filter(m=>m.online).length;
@@ -213,9 +231,9 @@ window.broConsole=(()=>{
     if(!t.connected)n.append(el("div","nudge",lead(t.status||"团队未连接",t.admin?"恢复后同事可以重新接入。":"主机与此设备需在同一局域网。"),
       t.busy?badge("连接中"):strong(t.admin?"启动服务":"重新连接",()=>change("network",{enabled:true}))));
     if(t.inviteExpiry>Date.now()/1000)n.append(el("div","nudge",lead("一次性邀请已生成",asDate(t.inviteExpiry)+" 前有效。收到申请后请核对号码。"),action("作废",()=>change("cancelInvite",{},"邀请已作废"))));
-    for(const req of t.pending)n.append(el("div","nudge",lead(req.name+" 申请加入","请与申请人核对六位号码。"),
+    for(const req of t.pending)n.append(el("div","nudge",lead(req.name+" 申请加入",req.approved?"已核对，等待申请人确认。":"请与申请人核对六位号码。"),
       action("拒绝",()=>change("decide",{id:req.id,enabled:false})),
-      strong("核对号码",()=>confirmation("与 "+req.name+" 核对 "+req.code,"只有对方屏幕上也是这六位数时，才允许加入 "+t.name+"。","一致，允许加入",
+      req.approved?badge("等待确认"):strong("核对号码",()=>confirmation("与 "+req.name+" 核对 "+req.code,"只有对方屏幕上也是这六位数时，才允许加入 "+t.name+"。","一致，允许加入",
         ()=>change("decide",{id:req.id,enabled:true,code:req.code},"已处理申请")))));
     if(t.paused)n.append(el("div","nudge",lead("已暂停接收问题","之前的授权会保留。"),action("恢复接收",()=>change("pause",{enabled:false}))));
     const people=[...t.members].sort((a,b)=>Number(a.mine)-Number(b.mine)||Number(b.online)-Number(a.online));
@@ -229,10 +247,10 @@ window.broConsole=(()=>{
     const state=!m.online?"离线":m.paused?"已暂停":"在线";
     const tags=row(el("h3","",m.name),m.mine?badge("我"):null,m.admin?badge("管理员"):null,badge(state,active?"on":""));
     const line=m.mine?"以「"+m.name+"」参与 "+team().project:!m.online?"等待同事重新连接":m.paused?"对方暂停接收问题":contact?
-      (contact.automatic?"可直接讨论项目工作 · AI 可自动回答":"可直接讨论项目工作 · 由对方确认或回复"):agents.length?"可联系已发布的角色":"对方暂无提问入口，双方更新到 0.5 后可直接提问。";
+      (contact.automatic?"可直接讨论项目工作 · AI 可自动回答":"可直接讨论项目工作 · 由对方确认或回复"):agents.length?"可联系已发布的角色":"对方暂无提问入口，请确认两边都已更新布洛。";
     const button=m.mine?action("我的共享",()=>choose("grants")):active&&contact?
       strong("提问",()=>mention(m,contact),"chat"):null;
-    const card=el("article","person",el("div","item",avatar(m.name,m.id),el("div","grow",tags,text(line)),button));
+    const card=el("article","person",el("div","item",avatar(m.name,m.id),el("div","grow",tags,text((m.broName?m.broName+" · ":"")+line)),button));
     for(const r of agents){
       card.append(el("div","member-role",icon("agents"),lead(r.role,r.summary),
          active&&!m.mine?action("问助手",()=>mention(m,r),null,"ask"):null));
@@ -251,37 +269,45 @@ window.broConsole=(()=>{
       },"copy")],"完成");
   }
   const initialWork=work=>field("同事问本项目工作时",work,"其他项目、未共享文件和私人问题默认不答。AI 处理问题可能产生模型用量。");
+  const visibilityLabels={listed:"可申请加入",invitation:"只显示团队名",hidden:"隐藏项目组"};
+  const visibilityNotes={
+    listed:"同一局域网的人可见团队名和项目名，加入前双方都需核对号码。",
+    invitation:"附近只能看到团队名，须通过一次性邀请加入。",
+    hidden:"附近列表不显示这个项目组。新成员通过邀请加入，已有成员仍可连接。"
+  };
+  function visibilityField(picker){
+    const note=muted(visibilityNotes[picker.value]);
+    picker.onchange=()=>{note.textContent=visibilityNotes[picker.value]};
+    return stack(field("附近可见",picker),note);
+  }
   function createForm(){
     const work=select(Object.entries(workNames),"automatic");
     const name=entry("如 产品研发组","",24),p=entry("输入或使用现有项目",pickProject(),48),me=entry("同事看到的名字","",24);
-    modal("在这台 Mac 上创建团队",stack(field("团队名",name,"团队名会出现在局域网附近列表。"),
-      field("工作项目",p),field("我的显示名",me),initialWork(work),text("这台 Mac 将托管团队，退出布洛或合盖会断开连接。")),
-      [strong("创建并启动",()=>change("create",{name:name.value,project:p.value,display:me.value,work:work.value}))]);
+    const nick=entry("选填，例如 小布","",24),visible=select(Object.entries(visibilityLabels),"listed");
+    modal("在这台 Mac 上创建项目组",stack(field("团队名",name),field("工作项目",p),field("我的显示名",me),
+      field("布洛名字",nick),visibilityField(visible),initialWork(work),text("这台 Mac 将托管团队，退出布洛或合盖会断开连接。")),
+      [strong("创建并启动",()=>change("create",{name:name.value,project:p.value,display:me.value,work:work.value,broName:nick.value,visibility:visible.value}))]);
   }
-  function joinForm(){
-    const work=select(Object.entries(workNames),"automatic");
-    const picker=select([["","使用邀请中的地址"]]),me=entry("同事看到的名字","",24);
-    const note=muted("正在查找附近团队…");
-    const d=modal("加入团队",stack(field("我的显示名",me),
-      field("附近的布洛团队",picker),note,initialWork(work),
-      el("div","hint","先复制管理员私发的整段邀请，再点下方按钮。布洛只在这次点击后从本机剪贴板读取邀请。")),
-      [strong("从剪贴板申请加入",()=>change("join",{display:me.value,id:picker.value,work:work.value}))]);
-    const update=async()=>{
-      if(dialog!==d)return;
-      try{
-        const s=await call("bro_inspect",{op:"state"});
-        if(dialog!==d)return;
-        if(!s.managed||s.context!==activeContext){close();draw(s);return}
-        const selected=picker.value, teams=s.team.nearby;
-        if(stable([...picker.options].slice(1).map(o=>o.value))!==stable(teams)){
-          picker.replaceChildren(new Option("使用邀请中的地址",""),...teams.map(k=>new Option(k,k)));
-          picker.value=teams.includes(selected)?selected:"";
-        }
-        note.textContent=teams.length?"已发现 "+teams.length+" 个团队。仍需一次性邀请。":"附近暂未发现团队，可直接用邀请加入。";
-      }catch(e){error(e.message)}
-    };
-    d.addEventListener("close",()=>{if(!team()?.id)call("bro_manage",{workspace:"personal",context:activeContext,op:"discover",fields:{enabled:"false"}}).catch(()=>{})},{once:true});
-    timer=setInterval(update,2400);update();
+  function joinForm(g){
+    const nearby=g?.canApply, work=select(Object.entries(workNames),"automatic");
+    const me=entry("同事看到的名字","",24),nick=entry("选填，例如 小布","",24);
+    const hint=nearby?"提交后请与管理员核对双方屏幕上的号码。一致后确认加入。":"先复制管理员私发的整段邀请，再点下方按钮。布洛仅在点击时从本机剪贴板读取邀请。";
+    modal(nearby?"申请加入 "+g.project:"用邀请加入",stack(g?lead(g.name,g.project):null,field("我的显示名",me),field("布洛名字",nick),
+      initialWork(work),el("div","hint",hint)),
+      [strong(nearby?"提交申请":"从剪贴板申请加入",()=>change(nearby?"applyNearby":"join",
+        {display:me.value,broName:nick.value,id:g?.id||"",work:work.value}))]);
+  }
+  function nameForm(t){
+    const nick=entry(t.me+"的布洛",t.nickname||"",24);
+    const id=t.members.find(m=>m.mine)?.id;
+    modal("给布洛起名",field("布洛名字",nick,"同组可见，留空恢复默认名字。你的姓名不会变。"),
+      [strong("保存",()=>change("broName",{id,broName:nick.value},"布洛名字已更新"))]);
+  }
+  function visibilityForm(t){
+    const visible=select(Object.entries(visibilityLabels),t.visibility||"invitation");
+    modal("谁能在附近看到项目组",stack(visibilityField(visible),
+      t.pending.some(r=>r.nearby)?text("关闭申请会取消未完成的附近申请。"):null),
+      [strong("保存",()=>change("visibility",{id:t.id,visibility:visible.value},"可见范围已保存"))]);
   }
   function projectPage(n){
     heading(n,"团队项目显示共同成员，个人项目只保存在本机。",strong("新建项目",()=>{
@@ -487,6 +513,8 @@ window.broConsole=(()=>{
     if(t.id){
       n.append(el("section","policy",spread(lead(t.me,t.name+" · "+t.project+" · "+(t.admin?"管理员":"成员")),
         badge(t.connected?"在线":"离线",t.connected?"on":"")),t.admin?muted("本机托管 · "+t.endpoint):null,
+        spread(lead("我的布洛",t.broName||t.me+"的布洛"),action("改名",()=>nameForm(t),"edit")),
+        t.admin?spread(lead("附近可见",visibilityLabels[t.visibility||"invitation"]),action("更改可见范围",()=>visibilityForm(t))):null,
         toggle("允许我的 AI 主动咨询团队","只发送当前项目的独立问题。关闭后须明确点名。",t.autoConsult,
           v=>v?confirmation("允许自动咨询？","模型可以向这个项目中的可用助手发送独立子问题。你可以在读取记录核对。","允许",()=>change("auto",{enabled:true})):change("auto",{enabled:false})),
         toggle(t.admin?"托管团队服务":"连接团队",t.admin?"停止服务会让全组断开，保留成员和配对。":"断开后暂停提问与回答。",t.connected||t.busy,

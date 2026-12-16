@@ -5,6 +5,34 @@ import BroACP
 @testable import Bro
 
 extension TeamIntegrationTests {
+    func testAdminConsoleAliasVisibilityAndStaleActions() async throws {
+        let host = try client()
+        try host.rememberCodex(true)
+        let api = CodexService(model: host)
+        let pre = api.consoleContext
+        _ = try api.manage(.init(op: "create", context: pre,
+                                 fields: ["display":"甲","name":"画册组","project":"画册","visibility":"hidden","broName":"阿布"]),
+                           expected: "personal")
+        try await wait("项目未连接") { host.team.connected }
+        let identity = try XCTUnwrap(host.team.settings)
+        XCTAssertEqual(host.team.visibility, .hidden)
+        XCTAssertEqual(host.team.broName, "阿布")
+        let change = ["id":identity.teamID,"visibility":"listed"]
+        XCTAssertThrowsError(try api.manage(.init(op:"visibility", context:pre, fields:change), expected:"personal"))
+        _ = try api.manage(.init(op:"visibility", context:api.consoleContext, fields:change), expected:"personal")
+        XCTAssertEqual(host.team.visibility, .listed)
+        let renamed = try api.manage(.init(op:"broName",context:api.consoleContext,
+                                           fields:["id":identity.memberID, "broName":"新名字"]),expected:"personal")
+        XCTAssertEqual((renamed["team"] as? Output)?["broName"] as? String,"新名字")
+        let status = try await api.run(.init(action:"status",workspace:"personal"))
+        let info = try XCTUnwrap(status["team"] as? Output)
+        XCTAssertEqual((info["members"] as? [Output])?.first?["broName"] as? String,"新名字")
+        XCTAssertNil(info["visibility"])
+        XCTAssertNil(info["nearbyProjects"])
+        XCTAssertNil(info["pending"])
+        XCTAssertNil(info["joinCode"])
+    }
+
     func testPrivateConsoleConsentEditsRestartAndRevocation() async throws {
         let model = try client()
         let api = CodexService(model: model)
@@ -125,6 +153,26 @@ extension TeamIntegrationTests {
         let flag = path.appendingPathComponent("preview")
         guard FileManager.default.fileExists(atPath:flag.path) else { return }
         let a = try client(), b = try client(), c = try client()
+        if ProcessInfo.processInfo.environment["BRO_PREVIEW_NEARBY"] == "1" {
+            try b.rememberCodex(true)
+            let bridge = try CodexBridge(model:b, directory:path)
+            defer { withExtendedLifetime(bridge) {} }
+            a.team.loopbackOnly = false
+            let suffix = UUID().uuidString.prefix(6)
+            a.team.create(name:"虚构联调组-\(suffix)", project:"绘本借阅", displayName:"虚构管理员", broName:"小鹿", visibility:.listed)
+            try await wait("未能启动虚构项目") { a.team.connected }
+            defer { a.team.resetNetwork() }
+            for _ in 0..<600 {
+                guard FileManager.default.fileExists(atPath:flag.path) else { break }
+                if let request = a.team.pending.first(where: { $0.code == b.team.joinCode && $0.name == "虚构乙" }),
+                   b.team.applicantConfirmed && b.team.applyingTo?.teamID == a.team.settings?.teamID {
+                    a.team.decide(request.id, approve:true)
+                    try a.team.setVisibility(.hidden)
+                }
+                try await Task.sleep(for:.milliseconds(500))
+            }
+            return
+        }
         a.team.create(name:"小熊绘本组", project:project, displayName:"苏禾")
         try await wait("无法启动虚构主机") { a.team.connected }
         try await join(a,b,name:"林澈")

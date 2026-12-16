@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 import BroStorage
+import Network
 @testable import Bro
 
 /// 用独立的临时工作区与内存目录验证真实原生视图，无广播、网络请求或模型调用。
@@ -17,9 +18,16 @@ final class TeamViewTests: XCTestCase {
         model.switchWorkspace()
         XCTAssertFalse(model.isDemo)
         model.page = .team
+        model.setupHost = .codex
+        let listing = try XCTUnwrap(LANListing(teamID: UUID().uuidString, name: "产品研发组", project: "练习系统",
+                                               pin: String(repeating: "b", count: 64)))
+        model.team.nearby = [try XCTUnwrap(LANService(.service(name: listing.name, type: LANService.kind, domain: "local.", interface: nil),
+                                                      metadata: listing.fields))]
         try await render(WorkspaceView(), model, "团队入口", width: 1130, height: 774)
+        model.setupHost = nil
+        model.team.nearby = []
         let team = model.team
-        try await render(ScrollView { TeamStartView(team: team, action: .create).padding(24) }, model, "创建团队")
+        try await render(ScrollView { TeamStartView(team: team, action: .create).padding(24) }, model, "创建团队", width: 648, height: 556)
         try await render(ScrollView { TeamStartView(team: team, action: .join).padding(24) }, model, "加入团队", dark: true)
         XCTAssertFalse(team.browsing)
         XCTAssertNil(team.host)
@@ -43,7 +51,7 @@ final class TeamViewTests: XCTestCase {
         let peer = TeamMember(id: UUID().uuidString, name: "苏禾", online: true, isHost: false, paused: false,
                               roles: [.contact, TeamRole(id: "product", role: "产品经理", summary: "练习项目与弱网交卷流程")])
         team.local = TeamLocalState(identity: owner, address: "127.0.0.1", port: 0, pin: "",
-                                    publications: [role.id: role.revision], projectPolicy: .init())
+                                    publications: [role.id: role.revision], projectPolicy: .init(), broName: "小布", visibility: .listed)
         team.members = [
             TeamMember(id: owner.memberID, name: owner.displayName, online: true, isHost: true,
                        paused: false, roles: team.publishedDirectory),
@@ -56,7 +64,7 @@ final class TeamViewTests: XCTestCase {
         team.pending = []
         team.invite = "虚构的邀请"
         team.inviteExpiry = Date().addingTimeInterval(580)
-        try await render(WorkspaceView(), model, "团队成员", width: 1130, height: 774, dark: true)
+        try await render(WorkspaceView(), model, "团队成员", width: 1130, height: 970, dark: true)
 
         let desk = team.desk
         desk.onReview = nil

@@ -37,6 +37,7 @@ final class WorkspaceModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var isDemo: Bool
     @Published var codexEnabled = false
+    @Published var setupHost: ACPProvider?
     var codexManagementRequested = false
     var codexControlID = UUID().uuidString
     var managedByCodex: Bool { !isDemo && codexEnabled && prefs.codexManagement == true }
@@ -64,14 +65,14 @@ final class WorkspaceModel: ObservableObject {
         ACPClient.stream(prompt: $0, configuration: $1, timeout: $1.restrictedTeamTurn == true ? 48 : 180)
     }
 
-    init(root: URL, demo: Bool, rememberChoice: Bool = false) throws {
+    init(root: URL, demo: Bool, rememberChoice: Bool = false, initialProvider: ACPProvider? = nil) throws {
         self.root = root
         self.rememberChoice = rememberChoice
         let store = try LocalStore(directory: root.appendingPathComponent(demo ? "Examples" : "Workspace", isDirectory: true))
         self.store = store
         self.isDemo = demo
         self.codexEnabled = demo
-        self.prefs = try FirstRun.prepare(store, demo: demo)
+        self.prefs = try FirstRun.prepare(store, demo: demo, initialProvider: initialProvider)
         try loadData(from: store, settings: prefs)
         self.codexEnabled = demo || prefs.codexManagement == true
         team.bind(self)
@@ -139,6 +140,29 @@ final class WorkspaceModel: ObservableObject {
 
     func openWorkspace() { page = workspaceSection }
 
+    func pluginAllowed(_ host: ACPProvider) -> Bool {
+        if host == .codex { return codexEnabled }
+        return isDemo || prefs.otherPlugins?.contains(host) == true
+    }
+
+    private func cancelPluginJobs(_ host: ACPProvider) {
+        for sid in codexJobs where (sessions.first { $0.id == sid }?.pluginHost ?? .codex) == host {
+            tasks[sid]?.cancel()
+        }
+    }
+
+    func rememberPlugin(_ host: ACPProvider, enabled: Bool) throws {
+        guard !isDemo else { throw BroError.message("请先切换到个人工作区。") }
+        if host == .codex { return try rememberCodex(enabled) }
+        var next = prefs
+        var plugins = next.otherPlugins ?? []
+        if enabled { plugins.insert(host) } else { plugins.remove(host) }
+        next.otherPlugins = plugins
+        try store.put(next, in: .settings, id: FirstRun.settingsID)
+        prefs = next
+        if !enabled { cancelPluginJobs(host) }
+    }
+
     func allowCodex(_ enabled: Bool) {
         if !enabled && !isDemo && prefs.codexManagement == true {
             guard perform({ try rememberCodex(false) }) else { return }
@@ -146,7 +170,7 @@ final class WorkspaceModel: ObservableObject {
         codexControlID = UUID().uuidString
         codexEnabled = enabled
         if !enabled {
-            for sid in codexJobs { tasks[sid]?.cancel() }
+            cancelPluginJobs(.codex)
         }
     }
 
@@ -163,7 +187,7 @@ final class WorkspaceModel: ObservableObject {
         codexControlID = UUID().uuidString
         codexEnabled = enabled
         if !enabled {
-            for sid in codexJobs { tasks[sid]?.cancel() }
+            cancelPluginJobs(.codex)
         }
     }
 

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 只有用户明确选择「加入团队」后，才查找主动发布的布洛服务。
+/// 只浏览同网内主动展示的布洛项目，用户点「申请加入」才建立连接。
 struct TeamStartView: View {
     @EnvironmentObject private var model: WorkspaceModel
     @ObservedObject var team: TeamCoordinator
@@ -8,13 +8,16 @@ struct TeamStartView: View {
     @State private var name = ""
     @State private var project = ""
     @State private var displayName = ""
+    @State private var broName = ""
+    @State private var visibility: GroupVisibility = .listed
+    @State private var applying: LANService?
     @State private var work: ProjectPolicy.Work = .automatic
     @State private var invite = ""
     @State private var serviceID = ""
     @State private var manual = false
     @State private var address = ""
 
-    enum Action { case create, join }
+    enum Action { case create, join, nearby }
 
     init(team: TeamCoordinator, action: Action? = nil) {
         self.team = team
@@ -22,6 +25,10 @@ struct TeamStartView: View {
     }
 
     var body: some View {
+        content.onDisappear { if team.browsing { team.stopBrowsing() } }
+    }
+
+    @ViewBuilder private var content: some View {
         if !team.joinCode.isEmpty || team.busy {
             waiting
         } else if let action {
@@ -32,14 +39,27 @@ struct TeamStartView: View {
                         team.clearIssue()
                         invite = ""
                         serviceID = ""
+                        applying = nil
                         self.action = nil
                     }
-                    Text(action == .create ? "在这台 Mac 上创建团队" : "加入同事的团队").teamPageTitle()
+                    Text(action == .create ? "创建项目组" : action == .nearby ? "申请加入项目组" : "用邀请加入").teamPageTitle()
                 }
-                if action == .create { createFields } else { joinFields }
+                if action == .create { createFields }
+                else if action == .nearby, let info = applying?.listing {
+                    Label("\(info.project) · \(info.name)", systemImage: "network")
+                    Text("提交后请与管理员核对六位号码。双方确认后才能查看成员。").teamCaption()
+                    if !team.nearby.contains(where: { $0.id == applying?.id }) {
+                        TeamNotice("这个项目已不在附近，请返回重新选择。")
+                    }
+                } else { joinFields }
                 HStack {
                     Text("我的姓名").frame(width: 76, alignment: .leading)
                     TextField("在团队中显示的姓名", text: $displayName).accessibilityLabel("我的姓名")
+                }
+                HStack {
+                    Text("布洛名字").frame(width: 76, alignment: .leading)
+                    TextField(displayName.trimmed.isEmpty ? "选填，例如 小布" : "默认用「\(displayName.trimmed)的布洛」", text: $broName)
+                        .accessibilityLabel("布洛名字")
                 }
                 Picker("同事问本项目工作时", selection: $work) {
                     ForEach(ProjectPolicy.Work.allCases) { Text($0.title).tag($0) }
@@ -59,18 +79,42 @@ struct TeamStartView: View {
             .frame(maxWidth: 600, alignment: .leading)
         } else {
             VStack(alignment: .leading, spacing: 10) {
-                Text("把两台 Mac 连到同一个团队").teamPageTitle()
-                Text("一位同事开启团队服务，其他人使用邀请加入。Codex 插件会复用布洛的连接。")
+                HStack {
+                    Text("附近的项目组").teamPageTitle()
+                    Spacer()
+                    Button(team.browsing ? "停止查找" : "重新查找") {
+                        if team.browsing { team.stopBrowsing() } else { team.browse() }
+                    }.controlSize(.small)
+                }
+                Text("选一个项目组，给你的布洛起个名字。入组后可在原来的对话里直接问同事。")
                     .teamCaption()
+                if team.nearby.isEmpty {
+                    Text(team.browsing ? "正在查找同一局域网内的项目组… 没找到时也可以用邀请加入。" : "已停止查找。")
+                        .teamCaption().padding(.vertical, 8)
+                }
+                ForEach(team.nearby) { service in
+                    if let item = service.listing {
+                        choice(item.project, item.name + " · 申请加入", icon: "person.2") {
+                            applying = service
+                            action = .nearby
+                        }
+                    } else {
+                        choice(service.name, "需要一次性邀请", icon: "lock") {
+                            serviceID = service.id
+                            action = .join
+                        }
+                    }
+                }
             }
+            .onAppear { if !team.browsing && team.nearby.isEmpty { team.browse() } }
             VStack(spacing: 4) {
-                choice("在本机创建团队", "这台 Mac 负责接收申请、管理成员和转发咨询。", icon: "server.rack") {
+                choice("用邀请加入", "适用于隐藏项目组，或本地网络不支持自动发现。", icon: "envelope") {
+                    action = .join
+                }
+                choice("创建项目组", "这台 Mac 负责接收申请、管理成员和转发咨询。", icon: "server.rack") {
+                    team.stopBrowsing()
                     project = model.session.project
                     action = .create
-                }
-                choice("加入团队", "查找局域网里的布洛服务，或直接粘贴邀请。", icon: "network") {
-                    action = .join
-                    team.browse()
                 }
             }
             .padding(6)
@@ -100,7 +144,7 @@ struct TeamStartView: View {
 
     private var createFields: some View {
         Group {
-            Text("请使用可信的局域网。团队名称会在网络中可见，只有你批准的成员才能加入。协作时请让这台 Mac 保持运行。")
+            Text("请使用可信的局域网。协作时请让这台 Mac 保持运行。")
                 .teamCaption()
             HStack {
                 Text("团队名称").frame(width: 76, alignment: .leading)
@@ -121,6 +165,10 @@ struct TeamStartView: View {
                 Text("本次内测每个团队使用一个项目。选择已有项目不会分享其中的历史内容。")
                     .teamCaption().padding(.leading, 84)
             }
+            Picker("附近可见", selection: $visibility) {
+                ForEach(GroupVisibility.allCases, id: \.self) { Text($0.title).tag($0) }
+            }.fixedSize()
+            Text(visibility.detail).teamCaption()
         }
     }
 
@@ -192,10 +240,15 @@ struct TeamStartView: View {
         VStack(spacing: 15) {
             if !team.joinCode.isEmpty {
                 Image(systemName: "person.badge.clock").font(.system(size: 28)).foregroundStyle(DeskPalette.soft)
-                Text("等待管理员确认").teamPageTitle()
+                Text(team.status).teamPageTitle()
+                if let group = team.applyingTo { Text(verbatim: "\(group.project) · \(group.name)").teamCaption() }
                 Text("请在两分钟内与管理员核对下方号码。").teamCaption()
                 Text(verbatim: team.joinCode).font(.system(size: 30, weight: .medium, design: .monospaced))
                     .tracking(5).textSelection(.enabled).accessibilityLabel("核对码 \(team.joinCode)")
+                if team.applyingTo != nil && !team.applicantConfirmed {
+                    Button("号码一致，确认加入") { team.confirmApplication(code: team.joinCode) }
+                        .buttonStyle(TeamActionStyle())
+                }
                 Button("取消申请") { team.stop() }
             } else {
                 ProgressView().controlSize(.small)
@@ -211,7 +264,7 @@ struct TeamStartView: View {
             return "团队名称超过局域网广播限制，请缩短至 63 字节内。"
         }
         let entries = action == .create ? [("团队名称", name, 24), ("工作项目", project, 48)] : []
-        for (title, value, limit) in entries + [("我的姓名", displayName, 24)] {
+        for (title, value, limit) in entries + [("我的姓名", displayName, 24), ("布洛名字", broName, 24)] {
             if !value.trimmed.isEmpty && !TeamCheck.line(value.trimmed, max: limit) {
                 return "\(title)须为一行，最多 \(limit) 字。"
             }
@@ -222,6 +275,7 @@ struct TeamStartView: View {
     private var canSubmit: Bool {
         guard !team.busy, !displayName.trimmed.isEmpty, warning == nil else { return false }
         if action == .create { return !name.trimmed.isEmpty && !project.trimmed.isEmpty }
+        if action == .nearby { return team.nearby.contains(where: { $0.id == applying?.id && $0.listing != nil }) }
         return !invite.trimmed.isEmpty && (!manual || !address.trimmed.isEmpty)
     }
 
@@ -231,10 +285,15 @@ struct TeamStartView: View {
         switch action {
         case .create:
             team.create(name: name.trimmed, project: project.trimmed, displayName: displayName.trimmed,
-                        policy: .init(work: work))
+                        policy: .init(work: work), broName: broName.trimmed, visibility: visibility)
+        case .nearby:
+            if let applying {
+                team.applyNearby(id: applying.id, displayName: displayName.trimmed, policy: .init(work: work), broName: broName.trimmed)
+            }
         case .join:
             team.join(invite: invite.trimmed, displayName: displayName.trimmed,
-                      service: manual ? nil : selected, address: manual ? address.trimmed : "", policy: .init(work: work))
+                      service: manual ? nil : selected, address: manual ? address.trimmed : "",
+                      policy: .init(work: work), broName: broName.trimmed)
         }
     }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import BroStorage
+import BroACP
 
 /// 宿主只提供具体的子问题、摘录和最终结论。模型提示、路径、授权 ID 不在协议中。
 struct CodexRequest: Codable {
@@ -21,6 +22,8 @@ struct CodexRequest: Codable {
     var conclusion: String?
     var page: String?
     var control: BroControl?
+    var pluginHost: ACPProvider?
+    var host: ACPProvider { pluginHost ?? .codex }
 }
 
 /// 和 macOS 窗口使用完全相同的 WorkspaceModel。只有创建于本接入点的轮次可以返回给宿主。
@@ -37,16 +40,17 @@ final class CodexService {
 
     func run(_ r: CodexRequest) async throws -> Output {
         try Task.checkCancellation()
+        guard r.host == .codex || ["status","open","ask","relay","finish","session"].contains(r.action) else { throw denied }
         if r.action == "control", let input = r.control { return try manage(input, expected: r.workspace) }
         if let expected = r.workspace, expected != workspace {
             throw BroError.message("当前布洛工作区与指定的工作区不符。请在布洛设置里切换。")
         }
         if let scope = r.scope, scope.count != 64 || !scope.allSatisfy(\.isHexDigit) { throw denied }
         if r.action == "open", r.session == nil { return try open(r) }
-        try authorize()
+        try authorize(r.host)
         switch r.action {
         case "status", "workspace":
-            return directory(full: r.action == "workspace", scope: r.scope)
+            return directory(full: r.action == "workspace", scope: r.scope, host: r.host)
         case "thread", "session":
             guard let s = try bound(r) else {
                 return ["workspace": workspace, "turns": [], "message": "当前对话尚未关联布洛协作。"]
@@ -79,7 +83,7 @@ final class CodexService {
                     guard existing.text == text else { throw BroError.message("本轮已记录结论，不可覆盖。") }
                 } else {
                     let final = ChatMessage(sessionID: s.id, turnID: turn, text: text, authorID: Self.hostID,
-                                            kind: .answer, mode: line.mode, authorLabel: "Codex · 主持")
+                                            kind: .answer, mode: line.mode, authorLabel: r.host.displayName + " · 主持")
                     try model.upsert(final)
                     model.updateSession(s.id) { $0.updatedAt = Date() }
                 }
@@ -91,32 +95,33 @@ final class CodexService {
         }
     }
 
-    private func authorize() throws {
-        guard model.codexEnabled else {
-            throw BroError.message("布洛连接已关闭。请在布洛工作区设置里开启「允许本机 Codex 连接」，或进入离线演示。")
+    private func authorize(_ host: ACPProvider) throws {
+        guard model.pluginAllowed(host) else {
+            throw BroError.message("布洛连接已关闭。请在布洛工作区设置里开启「允许本机 \(host.displayName) 连接」，或进入离线演示。")
         }
     }
 
     private func bound(_ r: CodexRequest) throws -> ChatSession? {
         if let key = r.session {
             guard let s = model.sessions.first(where: { $0.codexKey == key }),
+                  (s.pluginHost ?? .codex) == r.host,
                   s.codexScope == nil || s.codexScope == r.scope else { throw denied }
             return s
         }
         guard let scope = r.scope else { return nil }
-        let matches = model.sessions.filter { $0.codexScope == scope && $0.codexKey != nil }
+        let matches = model.sessions.filter { $0.codexScope == scope && $0.codexKey != nil && ($0.pluginHost ?? .codex) == r.host }
         guard matches.count <= 1 else { throw denied }
         return matches.first
     }
 
-    private func directory(full: Bool, scope: String?) -> Output {
+    private func directory(full: Bool, scope: String?, host: ACPProvider) -> Output {
         var output: Output = ["workspace": workspace, "projects": model.projects]
         let team = model.team
         if let identity = team.settings {
             output["team"] = ["name": identity.name, "project": identity.project, "connected": team.connected,
                               "autoConsult": team.autoConsult, "me": identity.displayName,
                               "members": team.members.map { member in
-                                  ["name": member.name, "mine": member.id == identity.memberID,
+                                  ["name": member.name, "broName": member.broName, "mine": member.id == identity.memberID,
                                    "online": team.connected && member.online, "paused": member.paused,
                                    "canAsk": team.connected && member.online && !member.paused &&
                                       member.id != identity.memberID && !member.roles.isEmpty] as Output
@@ -128,6 +133,9 @@ final class CodexService {
             if role.isRemote {
                 row["remote"] = true
                 row["contact"] = role.isContact
+                if let member = team.members.first(where: { "lan." + $0.id == role.personID }) {
+                    row["broName"] = member.broName
+                }
                 row["automatic"] = team.canConsultAutomatically(role)
                 row["project"] = team.settings?.project ?? ""
             }
@@ -139,7 +147,7 @@ final class CodexService {
             return row
         }
         output["roles"] = roles
-        if let scope, let s = model.sessions.first(where: { $0.codexScope == scope }) {
+        if let scope, let s = model.sessions.first(where: { $0.codexScope == scope && ($0.pluginHost ?? .codex) == host }) {
             output["session"] = s.codexKey
             output["project"] = s.project
         }
@@ -220,7 +228,7 @@ final class CodexService {
     }
 
     private func result(_ user: ChatMessage, in s: ChatSession) throws -> Output {
-        try authorize()
+        try authorize(s.pluginHost ?? .codex)
         guard !blocked(user, in: s), hasReply(user, in: s) else {
             if let remote = model.records.first(where: {
                 $0.sessionID == s.id && $0.turnID == user.turnID && $0.agentID.hasPrefix("lan.")
@@ -266,8 +274,9 @@ final class CodexService {
             }
             return role
         }
-        let title = "Codex · " + queries[0].question.singleLine.shortened(22)
-        var s = existing ?? ChatSession(title: title, project: project, codexKey: UUID().uuidString, codexScope: r.scope)
+        let title = r.host.displayName + " · " + queries[0].question.singleLine.shortened(22)
+        var s = existing ?? ChatSession(title: title, project: project, codexKey: UUID().uuidString, codexScope: r.scope,
+                                        pluginHost: r.host)
         guard s.project == project, model.tasks[s.id] == nil else {
             throw BroError.message("项目与当前会话不符或上一轮仍在进行。")
         }

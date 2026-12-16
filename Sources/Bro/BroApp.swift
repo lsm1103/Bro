@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import BroStorage
+import BroACP
 import Combine
 
 @MainActor
@@ -36,7 +37,15 @@ private final class LaunchState: ObservableObject {
                 usePersonal = false
                 remember = false
             }
-            let active = try WorkspaceModel(root: url, demo: !usePersonal, rememberChoice: remember)
+            let args = ProcessInfo.processInfo.arguments
+            let requested = args.firstIndex(of: "--bro-setup").flatMap { index in
+                args.indices.contains(index + 1) ? ACPProvider(rawValue: args[index + 1]) : nil
+            }
+            let active = try WorkspaceModel(root: url, demo: !usePersonal, rememberChoice: remember, initialProvider: requested)
+            if let requested {
+                active.page = .team
+                active.setupHost = requested
+            }
             model = active
             DeskDelegate.workspace = active
             badge = active.team.$pending.combineLatest(active.team.desk.$inbox)

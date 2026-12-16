@@ -332,7 +332,7 @@ private struct DeskAnswer: View {
         VStack(alignment: .leading, spacing: 9) {
             if message.authorID == CodexService.hostID {
                 Button { model.inspect(message) } label: {
-                    Label("Codex · 主持结论", systemImage: "text.alignleft")
+                    Label((message.authorLabel ?? "Codex · 主持") + "结论", systemImage: "text.alignleft")
                         .font(.system(size: 12, weight: .medium)).foregroundStyle(DeskPalette.soft)
                 }.buttonStyle(.plain).help("在分栏查看各方答复")
             } else if message.mode == .direct {

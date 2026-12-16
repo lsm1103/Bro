@@ -10,6 +10,7 @@ struct CheckTeam {
         let address: String
         let port: UInt16
         let pin: String
+        let visibility: String?
     }
 
     struct Welcome: Decodable {
@@ -42,15 +43,21 @@ struct CheckTeam {
     static func run(_ config: Config) async throws {
         let discovery = LANDiscovery()
         var service: LANService?
-        discovery.onChange = { values in service = values.first(where: { $0.name == config.name }) }
+        discovery.onChange = { values in
+            service = values.first { service in
+                if config.visibility == "listed" { return service.listing?.teamID == config.id && service.listing?.pin == config.pin }
+                return service.name == config.name && service.listing == nil
+            }
+        }
         discovery.onError = { print($0) }
-        try discovery.start()
+        if config.visibility != "hidden" { try discovery.start() }
         defer { discovery.stop() }
         let current = LANAddress.localAddress()
         if current != config.address { print("局域网地址已变化，改用这台 Mac 的当前地址。") }
         let channel = try LANChannel(host: current, port: config.port, pin: config.pin)
         try await probe(channel, target: config)
         print("主机地址直连、公钥验证和团队身份挑战均通过。")
+        if config.visibility == "hidden" { print("项目已隐藏，跳过附近发现检查。"); return }
         for _ in 0..<100 where service == nil { try await Task.sleep(for: .milliseconds(50)) }
         guard let service else { throw LANError("未发现当前团队的广播，请检查主机本地网络权限。") }
         let peer = try LANChannel(service: service, pin: config.pin)

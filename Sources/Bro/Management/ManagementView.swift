@@ -1,5 +1,6 @@
 import SwiftUI
 import BroStorage
+import BroACP
 
 struct ManagementView: View {
     @EnvironmentObject var model: WorkspaceModel
@@ -172,9 +173,17 @@ private struct PreferencesView: View {
                         else { _ = model.perform { try model.rememberCodex(enabled) } }
                     }
                 )).disabled(model.codexConnectionIssue != nil)
+                if !model.isDemo {
+                    ForEach([ACPProvider.claude, .antigravity], id: \.rawValue) { host in
+                        Toggle("允许本机 \(host.displayName) 连接", isOn: Binding(
+                            get: { model.pluginAllowed(host) },
+                            set: { enabled in _ = model.perform { try model.rememberPlugin(host, enabled: enabled) } }
+                        )).disabled(model.codexConnectionIssue != nil)
+                    }
+                }
                 Text(model.codexConnectionIssue ?? (model.isDemo
-                     ? "演示使用示例库。调用插件时，Codex 会收到演示角色的答复。切换到个人工作区后需要单独开启。"
-                     : "记住这台 Mac。当前系统用户下的布洛插件可管理团队、知识、共享和记录。旧团队首次连接后默认由 AI 回答项目问题，可能产生用量。关闭会停止插件发起的咨询，保留团队连接。"))
+                     ? "演示插件只使用示例库。切换到个人工作区后需要单独允许连接。"
+                     : "本机插件可查看目录并发起咨询。Codex 左栏还可以管理团队、知识、共享和记录。关闭插件连接保留团队配对。仅安装可信的本机程序。"))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             VStack(spacing: 10) {
@@ -192,7 +201,7 @@ private struct PreferencesView: View {
             }
             .font(.callout).lineSpacing(3).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
-                Text("布洛  ·  团队内测版 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.5.1")")
+                Text("布洛  ·  团队内测版 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.0")")
                     .font(.caption).foregroundStyle(.tertiary)
                 Spacer()
                 Button("完成") { model.panel = nil }.keyboardShortcut(.defaultAction)

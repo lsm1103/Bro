@@ -48,6 +48,149 @@ final class TeamIntegrationTests: XCTestCase {
         return (a,b)
     }
 
+    private func nearbyPair() async throws -> (WorkspaceModel, WorkspaceModel, LANListing) {
+        let a = try client(), b = try client()
+        a.team.create(name: "演示团队", project: project, displayName: "甲", broName: "风铃", visibility: .listed)
+        try await wait("启动超时") { a.team.connected }
+        let info = try XCTUnwrap(a.team.local)
+        let listing = try XCTUnwrap(LANListing(teamID: info.identity.teamID, name: info.identity.name,
+                                               project: project, pin: info.pin))
+        XCTAssertEqual(Set(listing.fields.keys), ["v","team","name","project","pin"])
+        XCTAssertEqual(listing, LANListing(listing.fields))
+        XCTAssertNil(LANListing(listing.fields.merging(["project":"\n项目"]) { _, new in new }))
+        XCTAssertNil(LANListing(listing.fields.merging(["pin":"错误"]) { _, new in new }))
+        let link = try LANChannel(host: "127.0.0.1", port: info.port, pin: listing.pin)
+        b.team.beginApplication(listing, link: link, displayName: "乙", broName: "小松")
+        try await wait("没有收到申请") { !b.team.joinCode.isEmpty || !b.team.issue.isEmpty }
+        XCTAssertTrue(b.team.issue.isEmpty, b.team.issue)
+        XCTAssertEqual(b.team.joinCode, a.team.pending.first?.code)
+        XCTAssertNil(b.team.local)
+        XCTAssertTrue(b.team.members.isEmpty)
+        return (a,b,listing)
+    }
+
+    func testNearbyBothConfirmThenRenameHideReconnect() async throws {
+        let (a,b,_) = try await nearbyPair()
+        let request = try XCTUnwrap(a.team.pending.first)
+        a.team.decide(request.id, approve: true)
+        XCTAssertEqual(a.team.pending.first?.approved, true)
+        XCTAssertTrue(a.team.local?.accounts.isEmpty == true)
+        b.team.confirmApplication(code: "错误")
+        XCTAssertFalse(b.team.applicantConfirmed)
+        XCTAssertNil(b.team.settings)
+        b.team.confirmApplication(code: request.code)
+        try await wait("未同步昵称") { a.team.members.last?.broName == "小松" && b.team.members.first?.broName == "风铃" }
+        XCTAssertEqual(b.team.policy.work, .automatic)
+        XCTAssertTrue(b.team.desk.shares.isEmpty)
+        XCTAssertThrowsError(try b.team.setVisibility(.hidden))
+        XCTAssertThrowsError(try b.team.setBroName("昵称\n昵称"))
+        try b.team.setBroName("青山")
+        try await wait("未更新昵称") { a.team.members.last?.broName == "青山" }
+        try a.team.setVisibility(.hidden)
+        XCTAssertTrue(b.team.connected)
+        b.team.stop()
+        b.team.start()
+        try await wait("隐藏后老成员无法重连") { b.team.connected && a.team.members.last?.online == true }
+        XCTAssertEqual(a.team.members.count, 2)
+        XCTAssertEqual(b.team.broName, "青山")
+        XCTAssertEqual(b.team.local?.address, "127.0.0.1")
+        XCTAssertEqual(b.team.local?.port, a.team.local?.port)
+        b.team.stop()
+        a.team.stop()
+        a.team.start()
+        try await wait("主机重启失败") { a.team.connected }
+        XCTAssertFalse(try XCTUnwrap(a.team.members.last).online)
+        XCTAssertEqual(a.team.members.last?.broName, "青山")
+        XCTAssertTrue(a.team.members.last?.roles.isEmpty == true)
+    }
+
+    func testListedProjectBonjourJoinAndWithdraw() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BRO_TEST_BONJOUR"] == "1",
+                          "设置 BRO_TEST_BONJOUR=1 后验证局域网项目申请。")
+        let a = try client(), b = try client()
+        a.team.loopbackOnly = false
+        let name = "联调-" + String(UUID().uuidString.prefix(8))
+        a.team.create(name: name, project: "模拟上架", displayName: "虚构甲", visibility: .listed)
+        try await wait("虚构项目未启动") { a.team.connected }
+        let id = try XCTUnwrap(a.team.settings?.teamID)
+        b.team.browse()
+        try await wait("未发现项目", seconds: 12) { b.team.nearby.contains { $0.listing?.teamID == id } }
+        let row = try XCTUnwrap(b.team.nearby.first { $0.listing?.teamID == id })
+        XCTAssertEqual(row.listing?.project, "模拟上架")
+        b.team.applyNearby(id: row.id, displayName: "虚构乙", broName: "落叶")
+        try await wait("未收到配对码") { !b.team.joinCode.isEmpty || !b.team.issue.isEmpty }
+        XCTAssertTrue(b.team.issue.isEmpty, b.team.issue)
+        let request = try XCTUnwrap(a.team.pending.first)
+        XCTAssertEqual(b.team.joinCode, request.code)
+        b.team.confirmApplication(code: request.code)
+        a.team.decide(request.id, approve: true)
+        try await wait("附近加入失败") { a.team.members.last?.broName == "落叶" && b.team.connected }
+        let c = try client()
+        c.team.browse()
+        try await wait("第三方未发现项目") { c.team.nearby.contains { $0.listing?.teamID == id } }
+        try a.team.setVisibility(.hidden)
+        try await wait("项目仍在附近显示") { !c.team.nearby.contains { $0.name == name } }
+        XCTAssertTrue(b.team.connected)
+        b.team.stop()
+        b.team.start()
+        try await wait("项目隐藏后无法重连") { b.team.connected }
+        try a.team.setVisibility(.invitation)
+        try await wait("仅邀请模式未恢复") { c.team.nearby.contains { $0.name == name && $0.listing == nil } }
+        try a.team.setVisibility(.listed)
+        try await wait("恢复申请后未发现项目") { c.team.nearby.contains { $0.listing?.teamID == id } }
+        XCTAssertTrue(b.team.connected)
+    }
+
+    func testNearbyApplicantFirstAndDeclinedRequest() async throws {
+        let (a,b,_) = try await nearbyPair()
+        let request = try XCTUnwrap(a.team.pending.first)
+        b.team.confirmApplication(code: request.code)
+        XCTAssertTrue(b.team.applicantConfirmed)
+        XCTAssertNil(b.team.settings)
+        XCTAssertTrue(b.team.members.isEmpty)
+        a.team.decide(request.id, approve: false)
+        try await wait("拒绝后仍在申请") { !b.team.busy }
+        XCTAssertTrue(b.team.members.isEmpty)
+        XCTAssertNil(b.team.settings)
+        XCTAssertTrue(a.team.pending.isEmpty)
+        XCTAssertTrue(a.team.local?.accounts.isEmpty == true)
+    }
+
+    func testHideRemovesPendingAndRejectsStaleListings() async throws {
+        let (a,b,listing) = try await nearbyPair()
+        let request = try XCTUnwrap(a.team.pending.first)
+        b.team.confirmApplication(code: request.code)
+        try a.team.setVisibility(.hidden)
+        a.team.decide(request.id, approve: true)
+        try await wait("隐藏后申请未清理") { !b.team.busy && a.team.pending.isEmpty }
+        XCTAssertNil(b.team.local)
+        let port = try XCTUnwrap(a.team.local?.port)
+        for visibility in [GroupVisibility.hidden, .invitation, .listed] {
+            try a.team.setVisibility(visibility)
+            let stale = try XCTUnwrap(LANListing(teamID: listing.teamID, name: listing.name,
+                                                   project: visibility == .listed ? "同名假项目" : project, pin: listing.pin))
+            let link = try LANChannel(host: "127.0.0.1", port: port, pin: listing.pin)
+            b.team.beginApplication(stale, link: link, displayName: "乙")
+            try await wait("未拒绝失效的申请") { !b.team.busy || !a.team.pending.isEmpty }
+            XCTAssertTrue(a.team.pending.isEmpty)
+            XCTAssertNil(b.team.local)
+            XCTAssertTrue(b.team.members.isEmpty)
+        }
+    }
+
+    func testLegacyVisibilityAndNoAutomaticDiscoveryOnUpgrade() async throws {
+        let a = try client()
+        a.team.create(name: "演示", project: project, displayName: "甲")
+        try await wait("启动超时") { a.team.connected }
+        var info = try XCTUnwrap(a.team.local)
+        info.visibility = nil
+        let saved = try JSONEncoder().encode(info)
+        let legacy = try JSONDecoder().decode(TeamLocalState.self, from: saved)
+        XCTAssertEqual(legacy.groupVisibility, .invitation)
+        XCTAssertEqual(legacy.effectiveName, "甲的布洛")
+        XCTAssertNil(legacy.broName)
+    }
+
     func join(_ a: WorkspaceModel, _ b: WorkspaceModel, name: String) async throws {
         a.team.makeInvite()
         let token = a.team.invite

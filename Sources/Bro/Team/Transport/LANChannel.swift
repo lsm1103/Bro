@@ -13,6 +13,16 @@ final class LANChannel {
     var onEnded: (() -> Void)?
 
     private let connection: NWConnection
+    var peerAddress: (String, UInt16)? {
+        guard case let .hostPort(address, port) = connection.currentPath?.remoteEndpoint,
+              Self.validLocalAddress(address), port.rawValue > 0 else { return nil }
+        switch address {
+        case .ipv4(let ip): return (IPv4Address(ip.rawValue)?.debugDescription ?? ip.debugDescription, port.rawValue)
+        case .ipv6(let ip): return (ip.debugDescription, port.rawValue)
+        case .name(let name, _): return (name, port.rawValue)
+        @unknown default: return nil
+        }
+    }
     private let inbound: Bool
     private enum State { case idle, connecting, ready, draining, closed }
     private var state = State.idle

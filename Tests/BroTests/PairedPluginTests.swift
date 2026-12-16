@@ -15,6 +15,8 @@ extension TeamIntegrationTests {
         try await wait("未收到两位同事的项目入口") { sender.team.directoryProfiles.filter(\.isContact).count == 2 }
         XCTAssertTrue(owner.team.published.isEmpty)
         try sender.rememberCodex(true)
+        try sender.rememberPlugin(.claude, enabled: true)
+        try sender.rememberPlugin(.antigravity, enabled: true)
         try owner.rememberCodex(true)
         reviewer.transport = { prompt, config in
             XCTAssertEqual(config.restrictedTeamTurn, true)
@@ -58,9 +60,9 @@ extension TeamIntegrationTests {
             return runner.terminationStatus
         }.value
         XCTAssertEqual(code, 0)
-        XCTAssertEqual(owner.team.desk.inbox.count, 5)
+        XCTAssertEqual(owner.team.desk.inbox.count, 7)
         XCTAssertEqual(reviewer.team.desk.inbox.count, 1)
-        XCTAssertEqual(sender.records.count, 6)
+        XCTAssertEqual(sender.records.count, 8)
         XCTAssertTrue(owner.team.desk.shares.allSatisfy { !$0.active })
         XCTAssertTrue(owner.team.desk.rules.isEmpty)
         XCTAssertTrue(owner.team.published.isEmpty)

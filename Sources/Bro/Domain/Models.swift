@@ -103,6 +103,7 @@ struct ChatSession: Identifiable, Codable, Hashable {
     // 会话令牌与内部 SQLite 主键分开。旧数据与纯客户端会话没有此字段。
     var codexKey: String?
     var codexScope: String?
+    var pluginHost: ACPProvider?
 }
 
 enum MessageKind: String, Codable, Hashable {
@@ -138,6 +139,7 @@ struct Preferences: Codable {
     var currentID: String
     var schema = 1
     var codexManagement: Bool?
+    var otherPlugins: Set<ACPProvider>?
 }
 
 enum GrantSource: String, Codable, Hashable {

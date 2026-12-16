@@ -38,8 +38,9 @@ if LC_ALL=C grep -aFq '/Users/' "$dist_bin"; then
 fi
 codesign --verify --strict "$dist_app"
 cp -R Codex "$bundle/"
+/usr/bin/python3 -I -B Scripts/prepare-plugins.py "$bundle"
 cp Adapters/package*.json "$bundle/Adapters/"
-cp Scripts/{install-adapters.sh,codex-plugin.sh} "$bundle/Scripts/"
+cp Scripts/{install-adapters.sh,codex-plugin.sh,install-plugin.py} "$bundle/Scripts/"
 cp Scripts/安装布洛.command "$bundle/安装布洛.command"
 chmod +x "$bundle/安装布洛.command"
 cp Docs/两台Mac快速上手.md "$bundle/先读我.txt"
@@ -51,6 +52,7 @@ cp -R Sources Scripts Resources Tests Docs Codex "$source/"
 mkdir -p "$source/Adapters"
 cp Adapters/package*.json "$source/Adapters/"
 cp Package.swift README.md .gitignore "$source/"
+if [[ -f install.md ]]; then cp install.md "$source/"; fi
 cp Bro.xcodeproj/project.pbxproj "$source/Bro.xcodeproj/"
 cp Bro.xcodeproj/xcshareddata/xcschemes/*.xcscheme "$source/Bro.xcodeproj/xcshareddata/xcschemes/"
 # 给中文文件名标记 UTF-8，让系统解压工具与其他 ZIP 读取器得到相同的路径和执行权限。
@@ -77,6 +79,7 @@ for folder in "$bundle" "$plug" "$source"; do
     archive_folder "$folder" "$work/result/$(basename "$folder").zip"
 done
 archive_folder "$dist_app" "$work/result/布洛-macOS-arm64.zip"
+cp "$work/result/$name.zip" "$work/result/Bro-$version-macOS-arm64.zip"
 for file in "$work/result/"*.zip; do
     unzip -tq "$file" >/dev/null
 done

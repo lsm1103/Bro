@@ -156,7 +156,7 @@ private struct InspectorReply: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
                 DeskAvatar(agent: profile, size: 21)
-                Text(message.authorID == CodexService.hostID ? "Codex · 主持结论" : conclusion ? "主 Agent 的结论" : name)
+                Text(message.authorID == CodexService.hostID ? (message.authorLabel ?? "Codex · 主持") + "结论" : conclusion ? "主 Agent 的结论" : name)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1).help(name)
                 Spacer(minLength: 2)

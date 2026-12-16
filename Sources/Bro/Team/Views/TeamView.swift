@@ -1,4 +1,5 @@
 import SwiftUI
+import BroACP
 
 enum TeamArea: String {
     case members, sharing, inbox, local
@@ -77,6 +78,7 @@ struct TeamDemoNotice: View {
 }
 
 struct TeamView: View {
+    @EnvironmentObject var model: WorkspaceModel
     @ObservedObject var team: TeamCoordinator
     @ObservedObject var desk: TeamAnswerDesk
     @Binding var area: TeamArea
@@ -106,6 +108,9 @@ struct TeamView: View {
                         if let issue = desk.issue, !issue.isEmpty { TeamNotice(issue) }
                         switch area {
                         case .members:
+                            if let host = model.setupHost, !model.isDemo {
+                                setupCard(host)
+                            }
                             if let identity = team.settings {
                                 TeamDirectory(team: team, identity: identity, area: $area)
                             } else {
@@ -129,6 +134,29 @@ struct TeamView: View {
             if area == .members && team.pending.isEmpty && desk.pendingCount > 0 { area = .inbox }
         }
         .onChange(of: team.settings?.teamID) { _, _ in area = .members }
+    }
+    private func setupCard(_ host: ACPProvider) -> some View {
+        let allowed = model.pluginAllowed(host)
+        let name = host.displayName
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label(allowed ? "\(name) 已连接" : "在 \(name) 里用布洛", systemImage: "link")
+                    .font(.headline)
+                Spacer()
+                Button(allowed ? "知道了" : "稍后") { model.setupHost = nil }
+            }
+            if allowed {
+                Text("加入项目组后，打开任意会话说「用布洛看看谁在线」。点名提问时只发送本轮子问题。").teamCaption()
+            } else {
+                Text(host == .codex
+                     ? "允许 Codex 左栏管理项目、成员、共享和记录。对话里的 AI 只收到可用目录和本轮咨询结果。"
+                     : "允许 \(name) 查看项目和成员目录、点名咨询、记录本轮答复。共享范围和入组审批留在客户端。").teamCaption()
+                Text("本机连接使用当前系统用户的权限。只安装可信插件，随时可在设置中关闭。").teamCaption()
+                Button("允许并记住") { _ = model.perform { try model.rememberPlugin(host, enabled: true) } }
+                    .buttonStyle(TeamActionStyle()).disabled(model.codexConnectionIssue != nil)
+            }
+        }
+        .padding(14).background(DeskPalette.rail, in: RoundedRectangle(cornerRadius: 12))
     }
 }
 

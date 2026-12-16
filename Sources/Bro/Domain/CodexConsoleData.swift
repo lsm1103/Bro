@@ -19,7 +19,7 @@ extension CodexService {
                 return ["id": TeamCoordinator.remoteID(member.id, role.id), "role": role.role,
                         "summary": role.summary, "contact": role.isContact, "automatic": item.allowsProjectAI == true]
             }
-            return ["id": member.id, "name": member.name, "mine": member.id == identity?.memberID,
+            return ["id": member.id, "name": member.name, "broName": member.broName, "mine": member.id == identity?.memberID,
                     "admin": member.isHost, "online": member.online && team.connected,
                     "paused": member.paused, "roles": entries]
         }
@@ -27,12 +27,22 @@ extension CodexService {
         let policyFields: Output = ["work": policy.work.rawValue, "other": policy.other.rawValue,
                                     "files": policy.files.rawValue, "personal": policy.personal.rawValue,
                                     "purpose": policy.purpose]
+        let nearby: [Output] = team.nearby.map { service in
+            ["id": service.id, "name": service.listing?.name ?? service.name,
+             "project": service.listing?.project ?? "", "canApply": service.listing != nil]
+        }
+        let applications: [Output] = team.pending.map {
+            ["id": $0.id, "name": $0.name, "code": $0.code, "approved": $0.approved, "nearby": $0.nearby]
+        }
         let network: Output = [
             "policy": policyFields,
             "connected": team.connected, "busy": team.busy, "status": team.status,
             "issue": team.issue.isEmpty ? desk.issue ?? "" : team.issue,
             "browsing": team.browsing, "nearby": team.nearby.map(\.name), "joinCode": team.joinCode,
-            "pending": team.pending.map { ["id": $0.id, "name": $0.name, "code": $0.code] },
+            "nearbyProjects": nearby, "applying": team.applyingTo?.selectionID ?? "",
+            "applyingProject": team.applyingTo?.project ?? "", "confirmed": team.applicantConfirmed,
+            "visibility": team.visibility.rawValue, "broName": team.broName, "nickname": team.local?.broName ?? "",
+            "pending": applications,
             "inviteExpiry": team.inviteExpiry?.timeIntervalSince1970 ?? 0, "me": identity?.displayName ?? "",
             "admin": identity?.isHost ?? false, "id": identity?.teamID ?? "", "name": identity?.name ?? "",
             "autoConsult": team.autoConsult, "paused": team.paused, "project": identity?.project ?? "",

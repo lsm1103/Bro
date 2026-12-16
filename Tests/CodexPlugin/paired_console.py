@@ -12,13 +12,13 @@ SERVER = Path(__file__).resolve().parents[2] / "Codex/plugins/bro/server.py"
 
 
 @contextlib.contextmanager
-def plugin(home):
+def plugin(home, server=SERVER):
     assert home.parent.parent == Path("/tmp") and home.parent.name.startswith("bro-")
     assert (home / "Library/Application Support/Bro/Bridge/bro.sock").is_socket()
     env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "LANG": "zh_CN.UTF-8"}
     process = subprocess.Popen(
-        [sys.executable, "-I", "-B", "-u", SERVER],
-        cwd=SERVER.parent, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        [sys.executable, "-I", "-B", "-u", server],
+        cwd=server.parent, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         text=True, encoding="utf-8"
     )
     seq = itertools.count(1)
@@ -132,6 +132,25 @@ def check(root):
         assert [t["mode"] for t in turns] == ["direct", "direct", "direct", "auto", "discuss"]
         assert turns[-1]["conclusion"] == conclusion
         assert not ask("bro_thread", thread="虚构会话二号-绘本组")["turns"]
+
+        # 三个宿主用同一个布洛，但同名会话和会话凭据不能跨宿主访问。
+        script = SERVER.parents[3] / "Scripts/prepare-plugins.py"
+        subprocess.run([sys.executable, "-I", "-B", script, root / "plugins"], check=True)
+        sessions = [first["session"]]
+        for path in ("Claude/plugins/bro/server.py", "Antigravity/bro/server.py"):
+            with plugin(root / "0", root / "plugins" / path) as other:
+                directory = other("bro_status", workspace)
+                assert directory["team"]["project"] == project
+                assert "session" not in directory
+                other("bro_manage", {"op": "state"}, denied=True)
+                other("bro_workspace", denied=True)
+                for session in sessions:
+                    other("bro_session", dict(workspace, session=session), denied=True)
+                result = other("bro_ask", dict(auto, mode="direct", requestId="one"))
+                assert result["session"] not in sessions and result["replies"][0]["text"]
+                sessions.append(result["session"])
+                ask("bro_session", dict(workspace, session=result["session"]), denied=True)
+                assert len(other("bro_session", dict(workspace, session=result["session"]))["turns"]) == 1
 
 
 if __name__ == "__main__":

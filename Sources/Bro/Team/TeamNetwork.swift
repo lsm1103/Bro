@@ -13,6 +13,12 @@ extension TeamCoordinator {
         finder.onChange = { [weak self] in self?.nearby = $0 }
         finder.onNotice = { [weak self] in self?.issue = $0 }
         finder.onError = { [weak self] error in self?.stopBrowsing(); self?.issue = error }
+        // 宿主可能直接销毁入口页，不会向客户端发送离开事件。
+        Task { [weak self, weak finder] in
+            try? await Task.sleep(for: .seconds(120))
+            guard let self, let finder, self.discovery === finder else { return }
+            self.stopBrowsing()
+        }
         do { try finder.start() }
         catch { stopBrowsing(); issue = "无法发现团队，请粘贴完整邀请直接连接。" }
     }
@@ -22,6 +28,16 @@ extension TeamCoordinator {
         discovery = nil
         nearby = []
         browsing = false
+    }
+
+    func configureDiscovery() {
+        guard let identity = settings, identity.isHost, let host, let hub else { return }
+        let listing = visibility == .listed
+            ? LANListing(teamID: identity.teamID, name: identity.name, project: identity.project, pin: host.pin)
+            : nil
+        hub.setListing(listing)
+        host.configureDiscovery(visible: visibility != .hidden, listing: listing)
+        if visibility == .listed, listing == nil { issue = "项目名称过长，附近只能看到团队名。请使用一次性邀请。" }
     }
 
     func startHost(_ info: TeamLocalState) {
@@ -35,6 +51,7 @@ extension TeamCoordinator {
             let router = TeamHub(team: info.identity, accounts: info.accounts)
             hub = router
             host = service
+            configureDiscovery()
             router.onLocal = { [weak self] in self?.process($0) }
             router.onPending = { [weak self] requests in
                 self?.pending = requests
@@ -77,8 +94,10 @@ extension TeamCoordinator {
         }
     }
 
-    func join(invite: String, displayName: String, service: LANService? = nil, address: String = "", policy: ProjectPolicy = ProjectPolicy()) {
+    func join(invite: String, displayName: String, service: LANService? = nil, address: String = "",
+              policy: ProjectPolicy = ProjectPolicy(), broName: String = "") {
         guard active, !busy, local == nil else { return }
+        guard broName.isEmpty || TeamCheck.line(broName, max: 24) else { issue = "布洛名字最多 24 字。"; return }
         guard TeamCheck.line(displayName, max: 24) else { issue = "请填写 1 至 24 字的单行显示名。"; return }
         do {
             let token = try TeamInvite.decode(invite)
@@ -90,9 +109,49 @@ extension TeamCoordinator {
             let identity = TeamIdentity(teamID: token.teamID, name: "", project: "", memberID: "",
                                         displayName: displayName, isHost: false)
             let state = TeamLocalState(identity: identity, address: endpoint.0, port: endpoint.1, pin: token.pin,
-                                       privateKey: Curve25519.Signing.PrivateKey().rawRepresentation, projectPolicy: policy)
+                                       privateKey: Curve25519.Signing.PrivateKey().rawRepresentation, projectPolicy: policy,
+                                       broName: broName.isEmpty ? nil : broName)
             attach(connection, info: state, inviteKey: token.secret)
         } catch { issue = error.localizedDescription }
+    }
+
+    func applyNearby(id: String, displayName: String, policy: ProjectPolicy = ProjectPolicy(), broName: String = "") {
+        guard active, !busy, local == nil else { return }
+        guard let service = nearby.first(where: { $0.id == id }), let listing = service.listing else {
+            issue = "项目已不在附近，或需要一次性邀请。"
+            return
+        }
+        do {
+            let link = try LANChannel(service: service, pin: listing.pin)
+            beginApplication(listing, link: link, displayName: displayName, policy: policy, broName: broName)
+        } catch { issue = error.localizedDescription }
+    }
+
+    func beginApplication(_ listing: LANListing, link: LANChannel, displayName: String,
+                          policy: ProjectPolicy = ProjectPolicy(), broName: String = "") {
+        guard active, !busy, local == nil else { return }
+        guard TeamCheck.line(displayName, max: 24), broName.isEmpty || TeamCheck.line(broName, max: 24) else {
+            issue = "请填写显示名。显示名和布洛名字均为单行，最多 24 字。"
+            return
+        }
+        resetNetwork()
+        clearIssue()
+        applyingTo = listing
+        let identity = TeamIdentity(teamID: listing.teamID, name: listing.name, project: listing.project,
+                                    memberID: "", displayName: displayName, isHost: false)
+        let info = TeamLocalState(identity: identity, address: "", port: 0, pin: listing.pin,
+                                  privateKey: Curve25519.Signing.PrivateKey().rawRepresentation, projectPolicy: policy,
+                                  broName: broName.isEmpty ? nil : broName)
+        attach(link, info: info, inviteKey: nil, listing: listing)
+    }
+
+    func confirmApplication(code: String) {
+        guard busy, !connected, applyingTo != nil, !applicantConfirmed, !joinCode.isEmpty, code == joinCode,
+              let channel else { issue = "核对号码已变更，请重新核对。"; return }
+        guard channel.transmit(.confirmNearby) else { return abortConnection("未能发送确认，请重新申请。") }
+        applicantConfirmed = true
+        clearIssue()
+        status = "等待管理员确认"
     }
 
     private static func destination(_ address: String, token: TeamInvite) throws -> (String, UInt16) {
@@ -132,7 +191,7 @@ extension TeamCoordinator {
         }
     }
 
-    private func attach(_ link: LANChannel, info: TeamLocalState, inviteKey: Data?) {
+    private func attach(_ link: LANChannel, info: TeamLocalState, inviteKey: Data?, listing: LANListing? = nil) {
         guard let rawKey = info.privateKey, let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: rawKey) else {
             busy = false
             issue = "无法建立本机设备身份。"
@@ -144,6 +203,7 @@ extension TeamCoordinator {
         status = "正在验证团队服务"
         let identity = info.identity
         var didRespond = false
+        var pairing: (challenge: Data, proof: Data)?
         link.onFrame = { [weak self, weak link] data in
             guard let self, let link, self.channel === link, self.active else { return }
             guard let message = try? JSONDecoder().decode(TeamFrame.self, from: data) else {
@@ -156,26 +216,49 @@ extension TeamCoordinator {
                     return self.abortConnection("团队身份与邀请不一致。")
                 }
                 didRespond = true
+                if let listing {
+                    guard link.peerAddress != nil else { return self.abortConnection("未能确认局域网地址，请使用邀请加入。") }
+                    let bytes = TeamClaim.nearbyBytes(listing, challenge: nonce, name: identity.displayName)
+                    guard let proof = try? key.signature(for: bytes) else { return self.abortConnection("签名失败。") }
+                    pairing = (nonce, proof)
+                    let claim = TeamClaim(name: identity.displayName, deviceKey: key.publicKey.rawRepresentation, proof: proof)
+                    if !link.transmit(.applyNearby(claim)) { self.abortConnection("申请未发送。") }
+                    return
+                }
                 let id = inviteKey == nil ? identity.memberID : nil
                 let bytes = TeamClaim.signedBytes(teamID: teamID, challenge: nonce, memberID: id, name: identity.displayName)
                 guard let proof = try? key.signature(for: bytes) else { return self.abortConnection("无法验证本机身份。") }
                 let claim = TeamClaim(memberID: id, name: identity.displayName,
                                       deviceKey: key.publicKey.rawRepresentation, proof: proof, invite: inviteKey)
                 if !link.transmit(.claim(claim)) { self.abortConnection("身份验证未完成。") }
+            case .nearbyReview(let salt):
+                guard let pair = pairing, listing != nil, !self.connected, self.joinCode.isEmpty,
+                      salt.count == 32, TeamClaim.commitment(salt) == pair.challenge else {
+                    return self.abortConnection("申请信息不匹配，请重新核对项目。")
+                }
+                pairing = nil
+                self.joinCode = TeamClaim.checkCode(salt: salt, proof: pair.proof)
+                self.status = "请与管理员核对号码"
             case .waiting(let code):
                 guard !self.connected, didRespond, inviteKey != nil, self.joinCode.isEmpty,
                       code.count == 6, code.allSatisfy(\.isNumber) else { return self.abortConnection("入组核对码无效。") }
                 self.joinCode = code
                 self.status = "等待发起人核对"
             case .welcome(let joined):
+                let validJoin: Bool
+                if let listing {
+                    validJoin = self.applicantConfirmed && !self.joinCode.isEmpty &&
+                        joined.name == listing.name && joined.project == listing.project && link.peerAddress != nil
+                } else { validJoin = inviteKey != nil ? !self.joinCode.isEmpty : joined == identity }
                 guard !self.connected, didRespond, !joined.isHost, joined.teamID == identity.teamID,
                       joined.displayName == identity.displayName, UUID(uuidString: joined.memberID) != nil,
                       TeamCheck.line(joined.project, max: 48), TeamCheck.line(joined.name, max: 24),
-                      inviteKey != nil ? !self.joinCode.isEmpty : joined == identity else {
+                      validJoin else {
                     return self.abortConnection("返回的成员身份不匹配，请重新加入。")
                 }
                 // 等待重连期间可能已经暂停、撤销或下架，不能用旧连接的快照覆盖新选择。
                 var current = self.local ?? info
+                if let address = link.peerAddress { (current.address, current.port) = address }
                 current.identity = joined
                 current.resume = true
                 do { try self.persist(current) }
@@ -185,6 +268,8 @@ extension TeamCoordinator {
                 self.connected = true
                 self.issue = ""
                 self.joinCode = ""
+                self.applyingTo = nil
+                self.applicantConfirmed = false
                 self.status = "已连接团队"
                 self.refreshRoles()
                 self.updatePublications()
@@ -232,7 +317,10 @@ extension TeamCoordinator {
             self.reconnectBrowser = browser
             browser.onChange = { [weak self] items in
                 guard let self, self.generation == expected, !self.busy, !self.connected,
-                      let found = items.first(where: { $0.name == local.identity.name }) else { return }
+                      let found = items.first(where: { service in
+                          if let listing = service.listing { return listing.teamID == local.identity.teamID && listing.pin == local.pin }
+                          return service.name == local.identity.name
+                      }) else { return }
                 self.reconnectBrowser?.stop()
                 self.reconnectBrowser = nil
                 self.connectSaved(local, service: found)

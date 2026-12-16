@@ -7,10 +7,10 @@ enum FirstRun {
     static let settingsID = "workspace.v1"
     static let owner = Person(id: "myself", name: "我的 Agent", isMine: true)
 
-    static func prepare(_ store: LocalStore, demo: Bool) throws -> Preferences {
+    static func prepare(_ store: LocalStore, demo: Bool, initialProvider: ACPProvider? = nil) throws -> Preferences {
         if let prefs = try store.get(Preferences.self, from: .settings, id: settingsID) { return prefs }
         if demo { return try examples(store) }
-        let preferred = ACPProvider.allCases.first { ACPClient.resolvedExecutable(for: $0.configuration) != nil } ?? .codex
+        let preferred = initialProvider ?? ACPProvider.allCases.first { ACPClient.resolvedExecutable(for: $0.configuration) != nil } ?? .codex
         let primary = AgentProfile.create(for: owner, provider: preferred, role: "工作助手", summary: "理解当前任务，必要时咨询其他角色，整理结论和分歧。")
         let session = ChatSession(project: "我的项目", participantIDs: [primary.id])
         let prefs = Preferences(primaryID: primary.id, currentID: session.id)

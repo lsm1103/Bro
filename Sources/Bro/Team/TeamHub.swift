@@ -15,7 +15,9 @@ extension LANChannel {
 final class TeamHub {
     private final class Peer {
         let channel: LANChannel
-        var nonce = TeamCheck.newSecret()
+        let salt = TeamCheck.newSecret()
+        lazy var nonce = TeamClaim.commitment(salt)
+        var confirmed = false
         var memberID: String?
         var request: TeamJoinRequest?
         var candidate: TeamAccount?
@@ -38,6 +40,8 @@ final class TeamHub {
     private var members: [TeamMember]
     private var peers = [UUID: Peer]()
     private var token: TeamInvite?
+    private var listing: LANListing?
+    private var recentApplications: [Date] = []
     private var routes = [String: Route]()
     private var recent = [String: Date]()
     private var attempts = [String: [Date]]()
@@ -54,7 +58,9 @@ final class TeamHub {
         self.team = team
         self.accounts = accounts
         members = [.init(id: team.memberID, name: team.displayName, online: true, isHost: true, paused: false, roles: [])]
-        members += accounts.map { .init(id: $0.id, name: $0.name, online: false, isHost: false, paused: false, roles: []) }
+        members += accounts.map {
+            .init(id: $0.id, name: $0.name, online: false, isHost: false, paused: false, roles: [], savedBroName: $0.broName)
+        }
         heartbeat = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(2)) } catch { break }
@@ -79,6 +85,14 @@ final class TeamHub {
 
     func setInvite(_ value: TeamInvite?) { token = value }
 
+    func setListing(_ value: LANListing?) {
+        guard listing != value else { return }
+        listing = value
+        for peer in Array(peers.values) where peer.request?.nearby == true {
+            drop(peer, "项目已停止接受附近申请。请向管理员索取邀请。")
+        }
+    }
+
     func accept(_ channel: LANChannel) {
         let peer = Peer(channel)
         peers[channel.id] = peer
@@ -92,6 +106,12 @@ final class TeamHub {
                 self.receive(message, from: id)
             } else if case .claim(let claim) = message, !peer.nonce.isEmpty, Date() < peer.deadline {
                 self.authenticate(peer, claim)
+            } else if case .applyNearby(let claim) = message, !peer.nonce.isEmpty, Date() < peer.deadline {
+                self.applyNearby(peer, claim)
+            } else if case .confirmNearby = message, let request = peer.request, request.nearby,
+                      self.listing != nil, !peer.confirmed, Date() < peer.deadline {
+                peer.confirmed = true
+                if request.approved { self.decide(request.id, approve: true) }
             } else {
                 self.drop(peer, "入组请求无效，请重新申请。")
             }
@@ -101,6 +121,27 @@ final class TeamHub {
             self?.drop(peer)
         }
         if !channel.transmit(.challenge(teamID: team.teamID, nonce: peer.nonce)) { drop(peer) }
+    }
+
+    private func applyNearby(_ peer: Peer, _ claim: TeamClaim) {
+        let challenge = peer.nonce
+        peer.nonce.removeAll()
+        let now = Date()
+        recentApplications.removeAll { now.timeIntervalSince($0) > 60 }
+        guard let listing, listing.teamID == team.teamID, listing.name == team.name,
+              listing.project == team.project, claim.memberID == nil, claim.invite == nil,
+              TeamCheck.line(claim.name, max: 24), claim.deviceKey.count == 32, claim.proof.count == 64,
+              recentApplications.count < 12, peers.values.filter({ $0.request?.nearby == true }).count < 4,
+              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: claim.deviceKey),
+              key.isValidSignature(claim.proof, for: TeamClaim.nearbyBytes(listing, challenge: challenge, name: claim.name))
+        else { return drop(peer, "暂时无法申请，请稍后重试或向管理员索取邀请。") }
+        recentApplications.append(now)
+        let code = TeamClaim.checkCode(salt: peer.salt, proof: claim.proof)
+        peer.request = TeamJoinRequest(id: UUID().uuidString, name: claim.name, code: code, nearby: true)
+        peer.candidate = TeamAccount(id: UUID().uuidString, name: claim.name, key: claim.deviceKey)
+        peer.deadline = now.addingTimeInterval(120)
+        guard peer.channel.transmit(.nearbyReview(salt: peer.salt)) else { return drop(peer) }
+        notifyPending()
     }
 
     private func authenticate(_ peer: Peer, _ claim: TeamClaim) {
@@ -124,7 +165,7 @@ final class TeamHub {
             }
             guard accounts.count < 15, !members.contains(where: { $0.name.caseInsensitiveCompare(claim.name) == .orderedSame }),
                   !accounts.contains(where: { $0.key == claim.deviceKey }),
-                  !peers.values.contains(where: { $0.request != nil }) else {
+                  !peers.values.contains(where: { $0.request?.nearby == false }) else {
                 return drop(peer, "显示名已被使用、设备已加入或已有申请待处理，请联系发起人。")
             }
             self.token = nil
@@ -142,6 +183,19 @@ final class TeamHub {
         guard let peer = peers.values.first(where: { $0.request?.id == requestID }),
               let account = peer.candidate else { return }
         guard approve, peer.deadline > Date() else { return drop(peer, "申请未通过或已经过期。") }
+        if peer.request?.nearby == true {
+            guard listing != nil else { return drop(peer, "管理员已关闭申请。") }
+            if !peer.confirmed {
+                peer.request?.approved = true
+                notifyPending()
+                return
+            }
+        }
+        guard accounts.count < 15,
+              !members.contains(where: { $0.name.caseInsensitiveCompare(account.name) == .orderedSame }),
+              !accounts.contains(where: { $0.key == account.key }) else {
+            return drop(peer, "项目已满、显示名已被使用或此设备已加入。请联系管理员。")
+        }
         guard save(accounts + [account]) else { return drop(peer, "主机无法保存成员，本次未加入。") }
         members.append(.init(id: account.id, name: account.name, online: false, isHost: false, paused: false, roles: []))
         admit(peer, account)
@@ -231,6 +285,16 @@ final class TeamHub {
         switch frame {
         case .publish(let roles, let paused):
             guard TeamCheck.valid(roles) else { return }
+            // 重启后离线同事仍显示上次设置的昵称，已发布角色须本人上线后再提供。
+            if let contact = roles.first(where: \.isContact) {
+                if let position = accounts.firstIndex(where: { $0.id == sender }),
+                   accounts[position].broName != contact.broName {
+                    var updated = accounts
+                    updated[position].broName = contact.broName
+                    _ = save(updated)
+                }
+                members[index].savedBroName = contact.broName
+            }
             members[index].roles = roles
             members[index].paused = paused
             for (id, route) in routes where route.to == sender && !canReceive(sender, role: route.role, revision: route.revision) {

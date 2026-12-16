@@ -34,6 +34,34 @@ final class CodexTests: XCTestCase {
                      turn: try XCTUnwrap(value["turn"] as? String), conclusion: text)
     }
 
+    func testIndependentPluginConsentAndFreshProvider() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = try WorkspaceModel(root: root, demo: false, initialProvider: .antigravity)
+        XCTAssertEqual(model.primary.provider, .antigravity)
+        let api = CodexService(model: model)
+        try model.rememberCodex(true)
+        for host in [ACPProvider.claude, .antigravity] {
+            let status = CodexRequest(action: "status", workspace: "personal", pluginHost: host)
+            await reject(api, status)
+            try model.rememberPlugin(host, enabled: true)
+            _ = try await api.run(status)
+            await reject(api, .init(action: "control", workspace: "personal",
+                                    control: .init(op: "state"), pluginHost: host))
+            await reject(api, .init(action: "workspace", workspace: "personal", pluginHost: host))
+            try model.rememberPlugin(host, enabled: false)
+            await reject(api, status)
+            XCTAssertTrue(model.managedByCodex)
+        }
+        try model.rememberPlugin(.claude, enabled: true)
+        try model.rememberCodex(false)
+        let restored = try WorkspaceModel(root: root, demo: false, initialProvider: .claude)
+        XCTAssertTrue(restored.pluginAllowed(.claude))
+        XCTAssertFalse(restored.pluginAllowed(.antigravity))
+        XCTAssertFalse(restored.managedByCodex)
+        XCTAssertEqual(restored.primary.provider, .antigravity)
+    }
+
     func testThreeModesReuseOneTimelineAndRestore() async throws {
         let model = try make()
         let api = CodexService(model: model)
