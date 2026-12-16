@@ -23,6 +23,7 @@ struct CodexRequest: Codable {
     var page: String?
     var control: BroControl?
     var pluginHost: ACPProvider?
+    var background: Bool?
     var host: ACPProvider { pluginHost ?? .codex }
 }
 
@@ -54,6 +55,12 @@ final class CodexService {
         case "thread", "session":
             guard let s = try bound(r) else {
                 return ["workspace": workspace, "turns": [], "message": "当前对话尚未关联布洛协作。"]
+            }
+            if let turn = r.turn {
+                guard r.session != nil, r.workspace == workspace,
+                      let user = model.histories[s.id]?.first(where: { $0.turnID == turn && $0.codexRequestID != nil })
+                else { throw denied }
+                return common(s).merging(turnContent(user, in: s, trim: false)) { _, value in value }
             }
             var output = common(s)
             let history = (model.histories[s.id] ?? []).filter { $0.codexRequestID != nil }
@@ -237,6 +244,21 @@ final class CodexService {
             }
         }
         data["replies"] = replies
+        if user.mode == .direct, let target = user.codexQuestions?.first?.id, target.hasPrefix("lan."), replies.isEmpty {
+            let active = model.codexJobs.contains(s.id) && model.histories[s.id]?.last?.turnID == user.turnID
+            let contact = records.first?.recipient ?? model.agent(target, project: s.project)?.label ?? "项目同事"
+            data["recipient"] = contact
+            data["pending"] = active
+            if active {
+                let review = model.statuses[s.id]?.hasPrefix("等待 ") == true && model.statuses[s.id]?.hasSuffix("确认答复") == true
+                data["delivery"] = review ? "review" : "pending"
+                data["message"] = review ? "对方已收到，等待本人确认答复" : "布洛已受理，正在等待答复"
+            } else {
+                data["delivery"] = "ended"
+                data["message"] = records.first?.events.last ?? "本轮已中断，未收到答复。"
+            }
+            return data
+        }
         let answered = Set(replies.compactMap { $0["id"] as? String })
         data["missing"] = (user.codexQuestions ?? []).filter { !answered.contains($0.id) }.map {
             model.agent($0.id, project: s.project)?.label ?? $0.id
@@ -294,14 +316,21 @@ final class CodexService {
         let title = r.host.displayName + " · " + queries[0].question.singleLine.shortened(22)
         var s = existing ?? ChatSession(title: title, project: project, codexKey: UUID().uuidString, codexScope: r.scope,
                                         pluginHost: r.host)
-        guard s.project == project, model.tasks[s.id] == nil else {
+        let background = r.background == true && mode == .direct && roles.first?.isRemote == true
+        guard s.project == project else {
             throw BroError.message("项目与当前会话不符或上一轮仍在进行。")
         }
         if let prior = model.histories[s.id]?.first(where: { $0.codexRequestID == request }) {
             guard prior.codexQuestions == queries && prior.mode == mode else {
                 throw BroError.message("该请求编号已使用，请为新问题换一个编号。")
             }
+            if background {
+                return common(s).merging(turnContent(prior, in: s, trim: false)) { _, value in value }
+            }
             return try result(prior, in: s)
+        }
+        guard model.tasks[s.id] == nil else {
+            throw BroError.message("上一轮仍在进行，请先查看本次协作。")
         }
         s.updatedAt = Date()
         let text = (mode == .auto && queries.count > 1)
@@ -316,7 +345,7 @@ final class CodexService {
         }
         model.replaceSession(s)
         model.histories[s.id, default: []].append(user)
-        try await execute(ctx) { [model] in
+        try await execute(ctx, background: background) { [model] in
             var replies = [TurnReply]()
             for (role, q) in zip(roles, queries) {
                 try Task.checkCancellation()
@@ -331,6 +360,9 @@ final class CodexService {
                 }
             }
             if mode == .discuss { _ = try await model.respondToDiscussion(ctx, initial: replies) }
+        }
+        if background {
+            return common(s).merging(turnContent(user, in: s, trim: false)) { _, value in value }
         }
         return try result(user, in: s)
     }
@@ -363,7 +395,7 @@ final class CodexService {
         return try result(user, in: s)
     }
 
-    private func execute(_ ctx: TurnContext, _ work: @escaping @MainActor () async throws -> Void) async throws {
+    private func execute(_ ctx: TurnContext, background: Bool = false, _ work: @escaping @MainActor () async throws -> Void) async throws {
         let sid = ctx.session.id
         model.codexJobs.insert(sid)
         model.runGrants[sid] = []
@@ -374,6 +406,10 @@ final class CodexService {
                 model.tasks[sid] = nil
                 model.runGrants[sid] = nil
                 model.codexJobs.remove(sid)
+                if background, model.pluginAllowed(ctx.session.pluginHost ?? .codex) {
+                    let answered = model.histories[sid]?.contains { $0.turnID == ctx.id && $0.auditID != nil && !$0.interrupted } == true
+                    model.announce(answered ? "布洛收到新的同事答复，可在原会话查看" : "本轮咨询未收到答复，请查看会话记录")
+                }
             }
             do {
                 try Task.checkCancellation()
@@ -385,6 +421,8 @@ final class CodexService {
             }
         }
         model.tasks[sid] = task
+        // 后台任务由工作区持有，工具返回或关闭卡片不会中止请求。撤销授权仍会取消。
+        if background { return }
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         if failure != nil || Task.isCancelled { throw BroError.message("本轮已停止或未能完成。请在布洛查看记录。") }
     }

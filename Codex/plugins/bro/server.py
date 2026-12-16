@@ -113,7 +113,7 @@ TOOLS = [
     tool("bro_workspace", "布洛", "打开布洛工作区。", obj(), "workspace", "global", True),
     tool("bro_thread", "布洛 · 本次协作", "在当前会话侧栏查看布洛协作。", obj(), "thread", "thread", True),
     tool("bro_ui", "刷新布洛", "仅供布洛组件读取本机目录或当前会话。", obj(
-        dict(BASE, view=choices("thread", "workspace", "answer"),
+        dict(BASE, turn=TURN, view=choices("thread", "workspace", "answer"),
              displayed=choices("inline", "fullscreen", "other")), "view"), private=True),
     tool("bro_inspect", "布洛页面详情", "仅供用户在布洛管理页查看资料和记录。", control_schema("state","detail"), private=True),
     tool("bro_manage", "管理我的布洛", "仅由用户在布洛管理页点击操作。", control_schema(
@@ -123,7 +123,7 @@ TOOLS = [
         "share","policy","revokeShare","revokeRule","revokeLocal","reply","reject"), private=True, reads=False),
     tool("bro_status", "布洛工作伙伴", "查看已加入团队、所属项目、成员在线情况与可用角色。直接问同事本人时选 contact=true，无需预先发布角色。远端仅限所属项目。",
          obj({"workspace": WORKSPACE})),
-    tool("bro_ask", "向布洛提问", "当前 Codex 主持。只发送离散子问题。direct 本轮明确点名一人，auto 各自咨询，discuss 明确邀请两三人同题。远端仅在所属项目，向已点名或允许自动咨询的角色发送必要文字。演示指定 demo。",
+    tool("bro_ask", "向布洛提问", "当前 Codex 主持。只发送离散子问题。点名远端同事后，pending=true 代表已受理，告知用户可以继续工作，不要重发或循环等待。direct 本轮明确点名一人，auto 各自咨询，discuss 明确邀请两三人同题。远端仅在所属项目，向已点名或允许自动咨询的角色发送必要文字。演示指定 demo。",
          obj(ASK, "workspace", "project", "mode", "requestId", "questions"), "answer", reads=False),
     tool("bro_relay", "定向核对", "只在当前自主咨询中转述可转述的原话，每个收件人最多一次。",
          obj(dict(FOLLOW, links={"type": "array", "minItems": 1, "maxItems": 2, "items": LINK}),
@@ -131,8 +131,8 @@ TOOLS = [
     tool("bro_finish", "记录主持结论", "只把当前 Codex 面向用户的最终简短结论记入对应布洛轮次。点名直接回复已保存。",
          obj(dict(FOLLOW, conclusion=string("最终结论，不含整段对话或内部推理", 4000)),
              "workspace", "session", "turn", "conclusion"), reads=False),
-    tool("bro_session", "查看本次协作", "查看本对话已发送的布洛子问题、答复和结论。不读取其他宿主对话。",
-         obj(BASE, "workspace", "session"), "thread"),
+    tool("bro_session", "查看本次协作", "查看本对话的布洛协作。指定 turn 只查询该轮最新状态和答复，无需重发。",
+         obj(FOLLOW, "workspace", "session"), "thread"),
     tool("bro_panel", "打开布洛分栏", "用户要看右侧分栏且没有宿主原生入口时，取得仅限本机的临时地址。仅用 open_in_codex 的右侧浏览器展示，不转发链接。",
          obj(dict(BASE, view=choices("thread", "workspace")), "workspace", "view")),
     tool("bro_open", "在布洛中打开", "用户要打开本机布洛时，前往工作区、会话、角色、团队、知识库、共享授权或读取记录。仅导航。",
@@ -219,6 +219,8 @@ def bridge(data, pending=None):
 
 def result_text(data):
     # 保留给无组件宿主的最小文字答复，不包含原始模型提示或授权原文。
+    if data.get("delivery"):
+        return data["recipient"] + " · " + data["message"]
     if "replies" in data:
         lines = ["离线演示" if data.get("workspace") == "demo" else "布洛"]
         for reply in data["replies"]:
@@ -283,6 +285,8 @@ def invoke(params, pending=None):
         command = "workspace" if args["view"] == "workspace" else "thread"
     payload = {k: v for k, v in args.items() if k != "view"}
     payload.update(action=command, scope=scope(meta))
+    if HOST == "codex" and name == "bro_ask" and args["mode"] == "direct":
+        payload["background"] = True
     if HOST != "codex":
         payload["pluginHost"] = HOST
     if name == "bro_panel":
@@ -330,7 +334,7 @@ def invoke(params, pending=None):
     if name in ("bro_status", "bro_session"):
         text = json.dumps(data, ensure_ascii=False)
     elif name in ("bro_ask", "bro_relay"):
-        refs = {k: data[k] for k in ("session", "turn", "mode") if k in data}
+        refs = {k: data[k] for k in ("session", "turn", "mode", "pending", "delivery") if k in data}
         refs["relay"] = [r["id"] for r in data["replies"] if r.get("audience") == "selected"]
         text += "\n\n" + json.dumps(refs, ensure_ascii=False)
     response = {"content": [{"type": "text", "text": text}], "structuredContent": data}

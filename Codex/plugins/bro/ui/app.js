@@ -123,6 +123,12 @@ function speaker(r,inline,d){
 }
 function missing(t){
   if(t.withheld)return el("p","pending","相关授权已撤销，答复不再返回。");
+  if(t.delivery){
+    const state=el("div","pending",el("strong","",t.recipient),el("p","",t.message));
+    state.setAttribute("role","status");
+    if(t.pending)state.append(el("span","small","可以继续工作，收到答复后会在这里更新。"));
+    return state;
+  }
   if(t.missing?.length)return el("p","pending",t.missing.join("、")+" 尚未回复");
   return null;
 }
@@ -169,6 +175,8 @@ async function expandAnswer(d){
 }
 function answer(d){
   const body=el("section","answer",...d.replies.map(r=>speaker(r,true,d)),missing(d));
+  if(d.delivery)body.prepend(el("p","question",d.question));
+  if(d.pending)body.append(btn("查询进度","refresh","ghost",()=>pollAnswer(true)));
   body.append(el("footer","bottom",el("span","small",modes[d.mode]+" · "+d.project),
      btn("查看本次协作","tray","",()=>expandAnswer(d))));
   return body;
@@ -202,15 +210,51 @@ async function openNative(page){
   const reply=await call("bro_open",args);
   notify(reply?.message||"已在布洛中打开");
 }
+let answerTimer,waitingSince=0,polling=false;
+function watchAnswer(){
+  clearTimeout(answerTimer);
+  if(view!=="answer"||!data?.pending||document.hidden||!root.querySelector(".answer"))return;
+  if(Date.now()-waitingSince>180000){
+    const label=root.querySelector(".pending .small");
+    if(label)label.textContent="已暂停自动刷新。可点「查询进度」查看结果，无需重发。";
+    return;
+  }
+  answerTimer=setTimeout(()=>pollAnswer(false),Date.now()-waitingSince<20000?2000:5000);
+}
+async function pollAnswer(manual){
+  const current=data;
+  if(polling||!current?.pending||!root.querySelector(".answer"))return;
+  if(manual)waitingSince=Date.now();
+  polling=true;
+  try{
+    const {session,turn,workspace}=current;
+    const next=await call("bro_ui",{view:"answer",session,turn,workspace});
+    if(data!==current||!root.querySelector(".answer"))return;
+    if(next?.session!==session||next.turn!==turn||next.workspace!==workspace||!Array.isArray(next.replies)){
+      throw new Error("无法核对这条提问，请到布洛查看记录。");
+    }
+    if(stable(next)!==stable(current)||manual)draw(next);
+  }catch(e){
+    if(data===current){
+      const label=root.querySelector(".pending .small");
+      if(label)label.textContent="进度暂未更新。"+e.message+" 请勿重复发送。";
+    }
+  }finally{polling=false;watchAnswer()}
+}
+document.addEventListener("visibilitychange",()=>{
+  if(view==="answer"&&data?.pending&&!document.hidden){waitingSince=Date.now();pollAnswer(false)}
+});
 function draw(next){
   if(!next||typeof next!=="object")return;
   if(next.error){problem(next.error);return}
   if(view==="workspace"&&!Array.isArray(next.roles))return;
   if(view==="answer"&&!Array.isArray(next.replies))return;
   if(view==="thread"&&!Array.isArray(next.turns))return;
+  if(next.pending&&data?.turn!==next.turn)waitingSince=Date.now();
   data=next;
   if(view==="workspace"&&window.broConsole)window.broConsole.before(next);
   root.replaceChildren(view==="answer"?answer(next):view==="thread"?thread(next):workspace(next));
+  watchAnswer();
 }
 function problem(text){
   data=null;
@@ -223,7 +267,7 @@ function problem(text){
     }));
     row.append(btn("重试","refresh","ghost",refresh));
   }
-  root.replaceChildren(empty("暂时无法连接布洛",text,row));
+  root.replaceChildren(empty(view==="answer"?"本次提问暂未取得结果":"暂时无法连接布洛",text,row));
 }
 function stable(object){
   return JSON.stringify(object,(_,value)=>{
@@ -320,7 +364,11 @@ if(embedded&&!window.broLocalPanel){
       setTimeout(()=>{if(!data&&view!=="answer")refresh()},650);
     }).catch(()=>{legacy();if(!data&&view!=="answer")refresh()});
 }
-setTimeout(()=>{if(!data&&root.querySelector(".loading"))problem("没有收到本次结果，请在 Codex 查看布洛工具的文字答复。")},14000);
+setTimeout(()=>{
+  if(data||!root.querySelector(".loading"))return;
+  if(view==="answer")root.replaceChildren(empty("正在等待提问结果","尚未收到工具回执，请勿重复发送。可在布洛的读取记录里查看进度。"));
+  else problem("尚未收到页面数据，请检查布洛是否运行。");
+},14000);
 if(view!=="answer"){
   window.addEventListener("focus",()=>{if(ready&&data)refresh()});
   setInterval(()=>{if(!document.hidden&&ready&&data&&(view==="thread"||data.running||window.broConsole?.watch()))refresh()},4000);

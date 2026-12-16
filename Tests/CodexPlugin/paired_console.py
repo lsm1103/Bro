@@ -5,6 +5,7 @@ import json
 import os
 import signal
 import subprocess
+import time
 import sys
 from pathlib import Path
 
@@ -75,7 +76,15 @@ def check(root):
         def direct(key, question):
             args = dict(workspace, project=project, mode="direct", requestId=key,
                         questions=[{"id": peers[0]["id"], "question": question}])
-            return ask("bro_ask", args)
+            result = ask("bro_ask", args)
+            if key == "one":
+                assert result["pending"] and result["delivery"] == "pending" and not result["replies"]
+            for _ in range(100):
+                if not result.get("pending"):
+                    return result
+                time.sleep(.03)
+                result = ask("bro_session", dict(workspace, session=result["session"], turn=result["turn"]))
+            raise AssertionError("未收到后台答复")
 
         def manage(op, **fields):
             return reply("bro_manage", dict(workspace, context=b["context"], op=op, fields=fields))
