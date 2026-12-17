@@ -102,7 +102,10 @@ def check(root):
         final = wait_for(lambda: editor("bro_workspace"), lambda t: any(
             p["name"] == second and len(p["members"]) == 2 for p in t["projects"]))
         assert next(p for p in final["projects"] if p["name"] == second)["mine"]
-        primary = next(x for x in editor("bro_status")["roles"] if x["name"] == "小齐")
+        # 名单先到，等双方完成新项目的连接同步后再发起咨询。
+        ready = wait_for(lambda: editor("bro_status"), lambda status: any(
+            x["name"] == "小齐" and second in x["canAskIn"] for x in status["roles"]))
+        primary = next(x for x in ready["roles"] if x["name"] == "小齐")
         reply = editor("bro_ask", dict(workspace="personal", mode="direct", requestId="项目-三", project=second,
                                        questions=[dict(id=primary["id"], question="这份插图需要先确认吗？")]))
         reply = completed(editor, reply)
