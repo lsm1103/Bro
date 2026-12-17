@@ -6,6 +6,13 @@ import { DatabaseSync } from "node:sqlite";
 import { temp, bind, invite } from "./helpers.js";
 import { openService } from "../service.js";
 test("只读 Codex 目录，本机记忆优先，缺失信息回查原文，授权与项目成员及版本绑定", async (t) => {
+  // Windows 在 SQLite 文件仍被占用时无法删除目录。先释放资源，再执行 temp 的清理。
+  let db, a, b;
+  t.after(() => {
+    a?.net.stop();
+    b?.net.stop();
+    db?.close();
+  });
   const base = temp(t),
     home = path.join(base, "codex"),
     sessions = path.join(home, "sessions");
@@ -16,8 +23,7 @@ test("只读 Codex 目录，本机记忆优先，缺失信息回查原文，授�
     if (before === undefined) delete process.env.CODEX_HOME;
     else process.env.CODEX_HOME = before;
   });
-  const db = new DatabaseSync(path.join(home, "state_5.sqlite"));
-  t.after(() => db.close());
+  db = new DatabaseSync(path.join(home, "state_5.sqlite"));
   db.exec(
     "create table projects(id,name,position);create table project_roots(project_id,path);create table threads(id,title,rollout_path,cwd,project_id,archived,source,updated_at);insert into projects values('book','新书',1),('other','另一个项目',2);insert into project_roots values('book','/book')",
   );
@@ -64,7 +70,7 @@ test("只读 Codex 目录，本机记忆优先，缺失信息回查原文，授�
     ["assistant", "其他项目专属"],
   ]);
   const prompts = [];
-  const b = await openService(
+  b = await openService(
     path.join(base, "b"),
     "codex",
     true,
@@ -79,11 +85,7 @@ test("只读 Codex 目录，本机记忆优先，缺失信息回查原文，授�
       });
     },
   );
-  const a = await openService(path.join(base, "a"), "codex", true);
-  t.after(() => {
-    a.net.stop();
-    b.net.stop();
-  });
+  a = await openService(path.join(base, "a"), "codex", true);
   const edit = (s, op, fields = {}) =>
     s.control("codex", { op, fields, context: s.context });
   for (const [s, name] of [
