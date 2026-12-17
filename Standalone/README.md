@@ -1,6 +1,6 @@
 # 布洛独立插件
 
-Windows 用户只需把 [安装说明](https://raw.githubusercontent.com/lsm1103/Bro/main/install.md) 交给当前宿主。Codex 版使用已有的 Node.js 22+ 和 Codex，成品包含管理页、工具、局域网服务及 Codex 的 ACP 适配器脚本。无需安装 npm 依赖。Claude Code 另用 npm 安装它自己的适配器，Antigravity 需要本机 agy。
+Windows、Linux 用户只需把 [安装说明](https://raw.githubusercontent.com/lsm1103/Bro/main/install.md) 交给当前宿主。Codex 版使用已有的 Node.js 22+ 和 Codex，成品包含管理页、工具、局域网服务及 Codex 的 ACP 适配器脚本。无需安装 npm 依赖。Claude Code 另用 npm 安装它自己的适配器，Antigravity 需要本机 agy。
 
 ## 设计与交付顺序
 
@@ -18,7 +18,7 @@ Windows 用户只需把 [安装说明](https://raw.githubusercontent.com/lsm1103
 - Windows 数据在 `%LOCALAPPDATA%\Bro\Standalone`，Mac 在 `~/Library/Application Support/Bro/Standalone`。身份密钥、联系人、授权、审计和资料依靠系统账户权限保护，不额外加密。请勿公开目录内容。原 Mac 客户端的身份和数据保留在原处，不自动迁移，已有同名配套插件时安装器会停止。两台独立设备仍须由本人绑定。
 - 发现依赖本地网络的组播和 IPv4 互访。若系统询问，请本人核对网络及应用。不同子网、企业网络隔离和防火墙可能阻止发现。不要关闭安全防护。成员离线时不会收到撤销事件，重新同步后才生效。
 - 自动答复使用接收方选择的已登录模型。测试连接只核验 ACP 初始化。发送真实模型请求可能产生费用。人工答复需要在「读取记录」中及时确认。个人字段默认关闭，项目资料只有在本人选择摘录后才可使用。修改文件后先重新索引，再重新授权。此处的重新索引只更新由本插件管理的文档。
-- 需要暂时离线时，在设置里断开局域网连接。更新时重新执行安装说明。移除插件请使用宿主的插件管理，先断开网络，再用同一份已校验文件运行 `node bro.cjs stop`。这些操作保留个人工作区。
+- 需要暂时离线时，在设置里断开局域网连接。已有旧版请先重新执行安装说明。新版在设置里可手动检查和安装更新，也可选择开启空闲自动更新。多个宿主共享一个独立后台，自动更新以最后一次开启的宿主为准。移除插件请使用宿主的插件管理，先断开网络，再用同一份已校验文件运行 `node bro.cjs stop`。这些操作保留个人工作区。
 
 ## 开发验证
 
@@ -40,4 +40,4 @@ BRO_STANDALONE_NODE="$(command -v node)" BRO_TEST_BONJOUR=1 swift test -j 3
 /usr/bin/python3 -I -B Tests/Updates/verify-update.py --codex
 ```
 
-发布时先提交并推送源码与成品，再用该次提交的完整哈希和成品的 SHA-256 更新根目录 `install.md`。不要修改 Mac 签名声明和已发布的版本标签。最后从固定网址下载，核对字节并在空白配置中安装。
+在仓库根目录执行 `swift Scripts/sign-update.swift sign-plugin 版本号 Standalone/dist/bro.cjs`，核对版本与插件清单一致。把生成的独立插件签名行、成品提交和 SHA-256 同步到 `install.md` 后一起推送。自动更新只接受发布者签名的更高版本，核验成品摘要后才执行独立安装器。不要修改 Mac 签名声明和已发布的版本标签。最后从固定网址下载，核对字节并在空白配置中安装。

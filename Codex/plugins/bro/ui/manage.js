@@ -138,7 +138,7 @@ window.broConsole=(()=>{
     const sheet=modal("分享布洛插件",stack(
       text("把这句话发给同事，让对方粘贴到 Codex、Claude Code 或 Antigravity 的对话里。"),
       field("安装说明",box,"只包含公开安装说明，不含你的身份、项目或邀请码。"),
-      muted(data?.standalone?"安装后从附近的人添加并核对号码。":"安装后可以从「附近的人」添加并核对号码。找不到人时，私下发八位邀请码，对方输入后你点同意即可。")
+      muted("安装后可以从「附近的人」添加并核对号码。找不到人时，私下发八位邀请码，对方输入后你点同意即可。")
     ),[strong("复制安装说明",async()=>{
       try{
         await navigator.clipboard.writeText(line);
@@ -623,15 +623,15 @@ window.broConsole=(()=>{
       toggle("局域网连接","断开会停止咨询。已有联系人和项目继续保留在本机。",t.running,
         v=>v?change("network",{enabled:true}):confirmation("断开局域网连接？","本机参与的咨询会中断。其他在线成员仍可互问。","断开",()=>change("network",{enabled:false}),true)),
       visibilitySwitch(),receiveSwitch()));
-    if(data.standalone){
+    if(t.providerID){
       const provider=select([["codex","Codex"],["claude","Claude Code"],["antigravity","Antigravity"]],t.providerID);
       n.append(el("section","policy",lead("模型连接","接收同事问题时使用。请先安装对应适配器并完成宿主登录。"),field("回答问题的模型",provider),row(
         strong("保存连接",()=>change("provider",{provider:provider.value},"已保存模型连接")),
         action("测试连接",()=>change("provider",{provider:provider.value,kind:"test"},"ACP 协议连接成功；实际回答仍取决于登录和额度。")))));
-      n.append(text("独立后台随插件启动。关闭聊天或管理页后仍可接收提问；电脑关机或休眠时离线。插件版本由宿主或插件安装命令更新。"));
+      if(data.standalone)n.append(text("独立后台随插件启动。关闭聊天或管理页后仍可接收提问，电脑关机或休眠时离线。"));
     }
     if(u){
-      const auto=toggle("自动检查并安装","布洛运行时每 6 小时检查一次。签名和安装包校验通过后，空闲时一并更新客户端及已安装的 Codex 插件。",u.automatic,
+      const auto=toggle("自动检查并安装",data.standalone?"空闲时每 6 小时检查一次，验证签名后更新当前宿主的插件。":"布洛运行时每 6 小时检查一次。签名和安装包校验通过后，空闲时一并更新客户端及已安装的 Codex 插件。",u.automatic,
         on=>change("update",{kind:"automatic",enabled:on},on?"已开启自动更新":"已关闭自动更新"));
       const checkNow=action("检查更新",()=>change("update",{kind:"check"}),"refresh");
       const install=strong("安装更新",()=>change("update",{kind:"install"}));

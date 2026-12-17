@@ -5,7 +5,7 @@ import spawn from "cross-spawn";
 import { manifest, files, version } from "./protocol.js";
 import { check, pin } from "./identity.js";
 import { atomic } from "./store.js";
-import { dir, win, stop } from "./daemon.js";
+import { dir, win, stop, status } from "./daemon.js";
 import { complete } from "./acp.js";
 
 function run(cmd, args, options = {}) {
@@ -113,6 +113,7 @@ function prepare(host) {
 function register(host, cli, { base, dest }) {
   const exec = (...args) => run(cli, ["plugin", ...args]);
   const json = (...args) => JSON.parse(exec(...args, "--json"));
+  const updateOnly = process.argv.includes("--update-only");
   const codex = host === "codex",
     plugin = "bro@bro-local";
   function verify(row, folder) {
@@ -138,6 +139,7 @@ function register(host, cli, { base, dest }) {
     exec("validate", dest, "--strict");
     const current = () => json("list").find((p) => p.name === "bro");
     const old = current();
+    if (updateOnly) check(old?.enabled, "原插件未启用");
     if (old)
       check(
         old.enabled &&
@@ -154,6 +156,16 @@ function register(host, cli, { base, dest }) {
   const old = (codex ? list.marketplaces : list).find(
     (a) => a.name === "bro-local",
   );
+  if (updateOnly) {
+    const rows = codex
+      ? json("list", "--marketplace", "bro-local").installed
+      : json("list");
+    check(
+      old &&
+        rows.some((p) => (codex ? p.pluginId : p.id) === plugin && p.enabled),
+      "原插件未启用",
+    );
+  }
   const previous = codex
     ? old?.root || old?.marketplaceSource?.source
     : old?.path || old?.installLocation;
@@ -244,6 +256,19 @@ export async function install(host, prepareOnly) {
   if (prepareOnly) return console.log(folder.dest);
   const cli = executable(host);
   if (!process.argv.includes("--manual")) await adapter(host);
+  const updating = process.argv.includes("--update-only");
+  if (updating) {
+    const before = await status();
+    check(
+      before &&
+        !before.busy &&
+        before.version
+          .split(".")
+          .reduce((a, v) => a * 1000000n + BigInt(v), 0n) <
+          version.split(".").reduce((a, v) => a * 1000000n + BigInt(v), 0n),
+      "请等当前操作完成，并确认安装版本高于已有版本",
+    );
+  }
   await stop();
   register(host, cli, folder);
   const entry = path.join(folder.dest, "bro.cjs");

@@ -208,7 +208,7 @@
               },
               "code": {
                 "type": "string",
-                "maxLength": 6,
+                "maxLength": 12,
                 "minLength": 0
               },
               "previous": {
@@ -398,6 +398,10 @@
               "index",
               "profile",
               "personal",
+              "makeCode",
+              "useCode",
+              "cancelCode",
+              "approveCode",
               "bind",
               "confirm",
               "refuse",
@@ -463,7 +467,7 @@
               },
               "code": {
                 "type": "string",
-                "maxLength": 6,
+                "maxLength": 12,
                 "minLength": 0
               },
               "previous": {

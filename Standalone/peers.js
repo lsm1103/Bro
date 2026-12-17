@@ -1,3 +1,4 @@
+import { Codes } from "./codes.js";
 import tls from "node:tls";
 import { randomBytes } from "node:crypto";
 import { isIPv4 } from "node:net";
@@ -64,7 +65,7 @@ class Link {
           const kind = Object.keys(frame)[0],
             { _0: a, _1: b, _2: c } = frame[kind];
           if (this.active) net.receive(this, kind, a, b);
-          else this.handshake(kind, a, b, c);
+          else this.handshake(kind, a, b, c, frame[kind]._3);
         }
       } catch (e) {
         net.report(e);
@@ -90,11 +91,21 @@ class Link {
     header.writeUInt32BE(data.length);
     this.socket.write(Buffer.concat([header, data]));
   }
-  handshake(k, a, b, c) {
+  handshake(k, a, b, c, d) {
     const n = this.net,
       t = this.target,
       dev = n.identity;
-    check(person(n.me));
+    check(person(n.me) && !this.checking);
+    if (k === "codeProof") {
+      this.checking = true;
+      n.codes.verify(this, a, b, c, d).catch(() => this.socket.destroy());
+      return;
+    }
+    if (k === "codeAccepted") return n.codes.accept(this, a, b);
+    if (k === "declined" && this.binding) {
+      n.issue = "对方没有接受这次绑定。";
+      return this.socket.destroy();
+    }
     if (k === "challenge") {
       check(
         t && !this.proof && bytes(a).length === 32 && bytes(b).length === 32,
@@ -106,20 +117,12 @@ class Link {
           Date.parse(cert.validFrom) <= Date.now() &&
           Date.parse(cert.validTo) >= Date.now(),
       );
-      this.commit = b;
-      this.proof = dev.sign(proofData(t, n.me, n.s.port, this.pair, bytes(a)));
-      const intro = n
-        .common(this.member)
-        .map((p) => n.s.rosters[p.id])
-        .find((r) => r?.body.cards[n.me.id] && r.body.cards[this.member]);
-      this.send("proof", {
-        person: n.me,
-        port: n.s.port,
-        key: dev.signing,
-        signature: this.proof,
-        pairing: this.pair,
-        introduction: this.pair ? undefined : intro,
-      });
+      if (this.ticket && !this.codePin) {
+        this.checking = true;
+        n.codes.prove(this, a, b).catch(() => this.socket.destroy());
+        return;
+      }
+      this.sendProof(a, b);
       return;
     }
     if (k === "confirm") {
@@ -173,19 +176,54 @@ class Link {
             (t.person.name === a.name && t.person.broName === a.broName)),
       );
     }
+    if (this.codePin) check(this.pair && this.card.pin === this.codePin);
     const old = n.s.links[this.member];
     check(!old || old.card.pin === this.card.pin);
     if (this.pair) {
-      check((t || n.s.visible) && !old?.bindingID && n.requests.length < 10);
+      check(
+        (t || this.codePin || n.s.visible) &&
+          !old?.bindingID &&
+          n.requests.length < 10,
+      );
       this.binding = token("bro-bind-8\n", this.salt, bytes(this.proof));
-      this.code = String(
-        hash("bro-pair-6\n", this.salt, bytes(this.proof)).readBigUInt64BE() %
-          1000000n,
-      ).padStart(6, "0");
+      this.code = this.codePin
+        ? ""
+        : String(
+            hash(
+              "bro-pair-6\n",
+              this.salt,
+              bytes(this.proof),
+            ).readBigUInt64BE() % 1000000n,
+          ).padStart(6, "0");
       this.socket.setTimeout(120000);
+      this.pairDeadline = setTimeout(() => this.socket.destroy(), 120000);
+      this.socket.once("close", () => clearTimeout(this.pairDeadline));
     } else check(old && n.uses(this.member));
     if (!t) this.send("verified", n.me, n.s.port, b64(this.salt));
+    if (this.codePin && t) {
+      this.confirmed = true;
+      this.send("confirm");
+    }
     if (!this.pair) n.activate(this);
+  }
+  sendProof(a, b) {
+    const n = this.net,
+      t = this.target,
+      dev = n.identity;
+    this.commit = b;
+    this.proof = dev.sign(proofData(t, n.me, n.s.port, this.pair, bytes(a)));
+    const intro = n
+      .common(this.member)
+      .map((p) => n.s.rosters[p.id])
+      .find((r) => r?.body.cards[n.me.id] && r.body.cards[this.member]);
+    this.send("proof", {
+      person: n.me,
+      port: n.s.port,
+      key: dev.signing,
+      signature: this.proof,
+      pairing: this.pair,
+      introduction: this.pair ? undefined : intro,
+    });
   }
   directory() {
     this.last = this.net.directory(this);
@@ -193,6 +231,7 @@ class Link {
   }
 }
 export class Peers extends Ledger {
+  codes = new Codes(this);
   links = new Set();
   online = new Map();
   near = new Map();
@@ -284,6 +323,7 @@ export class Peers extends Ledger {
         .on("error", (e) => this.report(e));
   }
   stop() {
+    this.codes.cancel();
     clearInterval(this.timer);
     this.server?.close();
     this.server = null;
@@ -324,11 +364,25 @@ export class Peers extends Ledger {
       minVersion: "TLSv1.3",
       rejectUnauthorized: false,
     });
-    this.links.add(new Link(this, socket, card, pair));
+    const link = new Link(this, socket, card, pair);
+    this.links.add(link);
+    return link;
   }
-  confirm(rid, code) {
+  approveCode(rid) {
+    const link = this.requests.find((l) => l.id === rid);
+    check(link?.codePin && !link.target, "邀请码申请不存在或已过期。");
+    this.confirm(rid, "", true);
+  }
+  confirm(rid, code, viaCode = false) {
     const l = this.requests.find((l) => l.id === rid);
-    check(l && !l.confirmed && code === l.code, "号码不匹配");
+    check(
+      l &&
+        !!l.codePin === viaCode &&
+        !l.socket.destroyed &&
+        !l.confirmed &&
+        code === l.code,
+      "号码不匹配",
+    );
     l.confirmed = true;
     l.send("confirm");
     if (l.remoteOK) this.activate(l);
@@ -346,6 +400,7 @@ export class Peers extends Ledger {
     check(!old || old.card.pin === l.card.pin);
     this.s.links[m] = { card: l.card, bindingID: l.binding || old?.bindingID };
     prev?.socket.destroy();
+    clearTimeout(l.pairDeadline);
     l.active = true;
     l.socket.setTimeout(35000);
     this.online.set(m, l);

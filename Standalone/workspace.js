@@ -92,10 +92,19 @@ export class Workspace {
       nearby: [...net.near.values()]
         .filter((c) => !l.links[c.person.id]?.bindingID)
         .map((c) => row(c.person)),
+      update: this.updates
+        ? {
+            ...this.updates.info,
+            automatic:
+              this.updates.info.automatic && host === this.updates.host,
+          }
+        : undefined,
+      shortInvite: net.codes.state(),
       requests: net.requests.map((r) => ({
         id: r.id,
         person: r.card.person,
         code: r.code,
+        viaCode: !!r.codePin,
         incoming: !r.target,
         confirmed: !!r.confirmed,
       })),
@@ -182,6 +191,7 @@ export class Workspace {
       l = n.s,
       m = f.id,
       enabled = f.enabled === "true";
+    if (this.updates && op !== "state") this.updates.last = Date.now();
     if (op === "state") return this.state(host);
     if (op === "connect") {
       s.managed[host] = true;
@@ -233,8 +243,10 @@ export class Workspace {
         else s.provider = f.provider;
         break;
       case "update":
-        check(f.kind === "editing");
-        return {};
+        if (f.kind === "editing") return {};
+        check(this.updates, "请重新启动独立插件");
+        await this.updates.manage(host, f);
+        return this.state(host);
       case "personal": {
         check(
           Object.hasOwn(fields, f.kind) &&
@@ -249,6 +261,18 @@ export class Workspace {
         s.fields[f.kind] = { members, value: f.value, audience: f.audience };
         break;
       }
+      case "makeCode":
+        await n.codes.make();
+        break;
+      case "useCode":
+        await n.codes.use(f.code);
+        break;
+      case "cancelCode":
+        n.codes.cancel();
+        break;
+      case "approveCode":
+        n.approveCode(m);
+        break;
       case "bind":
         n.connect(n.near.get(m));
         break;

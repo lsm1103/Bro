@@ -69,13 +69,14 @@ func privateKey() throws -> Curve25519.Signing.PrivateKey {
 do {
     if action == ["public"] || generate {
         print(try privateKey().publicKey.rawRepresentation.base64EncodedString())
-    } else if action.count == 3 && action[0] == "sign" {
+    } else if action.count == 3 && (action[0] == "sign" || action[0] == "sign-plugin") {
+        let plugin = action[0] == "sign-plugin"
         let version = action[1]
         let parts = version.split(separator: ".", omittingEmptySubsequences: false)
         let file = URL(fileURLWithPath: action[2])
         guard parts.count == 3,
               parts.allSatisfy({ part in part.count <= 6 && Int(part).map({ $0 >= 0 && String($0) == part }) == true }),
-              version != "0.0.0", file.lastPathComponent == "Bro-\(version)-macOS-arm64.zip" else {
+              version != "0.0.0", file.lastPathComponent == (plugin ? "bro.cjs" : "Bro-\(version)-macOS-arm64.zip") else {
             fail("版本号或安装包文件名不符合约定。")
         }
         let metadata = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
@@ -90,6 +91,13 @@ do {
             else { fail("签名密钥与本次构建的发布者公钥不一致。") }
         }
         let fileData = try Data(contentsOf: file, options: .mappedIfSafe)
+        if plugin {
+            let hash = SHA256.hash(data: fileData).map { String(format: "%02x", $0) }.joined()
+            let line = "bro-plugin-v1 version=\(version) sha256=\(hash)"
+            let signature = try signer.signature(for: Data("lsm1103/Bro\n\(line)\n".utf8))
+            print("<!-- \(line) ed25519=\(signature.base64EncodedString()) -->")
+            exit(0)
+        }
         guard fileData.starts(with: [0x50, 0x4b, 0x03, 0x04]) else { fail("请选择打包脚本生成的 ZIP 文件。") }
         let hash = SHA256.hash(data: fileData).map { String(format: "%02x", $0) }.joined()
         let line = "bro-update-v1 version=\(version) sha256=\(hash)"

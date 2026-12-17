@@ -163,3 +163,41 @@ test("同名项目隔离，自主咨询开关，多人同题和结论", async (t
   });
   assert.equal(done.conclusion, "两人均回复周四");
 });
+
+test("隐身联系人八位码只需邀请人批准，拒绝、撤销和错误输入不建立绑定", async (t) => {
+  const a = await setup(t, "甲"),
+    b = await setup(t, "乙");
+  for (const x of [a, b]) x.net.s.visible = false;
+  await assert.rejects(b.edit("useCode", { code: "123456" }));
+  await a.edit("makeCode");
+  await a.edit("cancelCode");
+  assert.equal(a.state("codex").shortInvite.digits, "");
+  const initial = await a.edit("makeCode");
+  a.net.codes.offer.remaining = 1;
+  await b.edit("useCode", {
+    code: initial.shortInvite.digits === "00000000" ? "00000001" : "00000000",
+  });
+  await wait(() => !a.net.codes.offer);
+  await b.edit("cancelCode");
+  for (const allow of [false, true]) {
+    const {
+      shortInvite: { digits },
+    } = await a.edit("makeCode");
+    assert.match(digits, /^[0-9]{8}$/);
+    await b.edit("useCode", {
+      code: digits.slice(0, 4) + " " + digits.slice(4),
+    });
+    await wait(() => a.net.requests.length && b.net.requests.length);
+    const [r] = a.state("codex").requests;
+    assert.ok(r.viaCode && r.incoming && !r.code && !r.confirmed);
+    assert.ok(b.state("codex").requests[0].confirmed);
+    assert.equal(a.state("codex").shortInvite.digits, "");
+    assert.equal(a.state("codex").contacts.length, 0);
+    await assert.rejects(a.edit("confirm", { id: r.id, code: "" }));
+    await a.edit(allow ? "approveCode" : "refuse", { id: r.id });
+    await wait(() => !a.net.requests.length && !b.net.requests.length);
+    if (!allow) assert.equal(a.state("codex").contacts.length, 0);
+  }
+  await wait(() => a.net.ready(b.net.me.id) && b.net.ready(a.net.me.id));
+  assert.equal(a.net.s.projects.length, 0);
+});

@@ -15,6 +15,9 @@ console.log(JSON.stringify(net.card));
 for await (const line of createInterface({ input: process.stdin })) {
   const { action, code, member, project, question } = JSON.parse(line);
   if (action === "invite") net.invite(net.create("插件/互邀").id, member);
+  if (action === "makeCode") await net.codes.make();
+  if (action === "useCode") await net.codes.use(code);
+  if (action === "approveCode") net.approveCode(net.requests[0].id);
   if (action === "confirm") net.confirm(net.requests[0].id, code);
   if (action === "accept") net.decide(s.invites[0].id, "accept");
   console.log(
@@ -22,6 +25,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       action === "ask"
         ? await net.ask(member, project, question)
         : {
+            shortInvite: net.codes.state(),
             requests: net.requests.map((l) => ({ code: l.code })),
             invitations: s.invites,
           },

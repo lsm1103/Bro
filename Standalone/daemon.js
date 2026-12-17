@@ -9,6 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { atomic } from "./store.js";
 import { check, pin } from "./identity.js";
 import { html, invoke, validate, version } from "./protocol.js";
+import { Updates, active } from "./updates.js";
 import { openService } from "./service.js";
 export const win = process.platform === "win32";
 // 宿主可能过滤环境变量，测试和自定义工作区通过插件参数传递。
@@ -64,6 +65,7 @@ export async function daemon(host) {
   const service = await openService(dir, host),
     token = secret(),
     pages = new Map();
+  service.updates = new Updates(service, version, host);
   function page(data, kind) {
     for (const [k, p] of pages) if (Date.now() > p.expires) pages.delete(k);
     check(pages.size < 128);
@@ -76,13 +78,10 @@ export async function daemon(host) {
       return {
         version,
         pid: process.pid,
-        busy: !!(service.net.out.size || service.net.incoming.size),
+        busy: active(service),
       };
     if (data.command === "stop") {
-      check(
-        !service.net.out.size && !service.net.incoming.size,
-        "仍有咨询进行中",
-      );
+      check(!active(service), "仍有咨询进行中");
       setTimeout(() => {
         service.net.stop();
         process.exit(0);

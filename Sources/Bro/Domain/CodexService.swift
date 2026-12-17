@@ -43,7 +43,30 @@ final class CodexService {
     func run(_ r: CodexRequest) async throws -> Output {
         try Task.checkCancellation()
         guard r.host == .codex || ["status","open","ask","relay","finish","session"].contains(r.action) else { throw denied }
-        if r.action == "control", let input = r.control { return try manage(input, expected: r.workspace) }
+        if r.action == "control", let input = r.control {
+            if input.op == "provider" {
+                guard model.bro.enabled, !model.isDemo, r.workspace == "personal",
+                      model.managedByCodex, input.context == consoleContext,
+                      let provider = ACPProvider(rawValue: input.fields["provider"] ?? "") else { throw staleConsole }
+                var primary = model.primary
+                if primary.provider != provider {
+                    primary.provider = provider
+                    primary.configuration = provider.configuration
+                }
+                if input.fields["kind"] == "test" {
+                    try await ACPClient.probe(configuration: primary.configuration)
+                    guard model.managedByCodex, input.context == consoleContext else { throw staleConsole }
+                } else {
+                    guard input.fields.count == 1, model.tasks.isEmpty, model.codexJobs.isEmpty, !model.bro.busy else {
+                        throw BroError.message("请等当前任务和咨询完成后再切换模型。")
+                    }
+                    if primary.provider != model.primary.provider { model.saveAgent(primary, asPrimary: true) }
+                    guard model.primary.provider == provider else { throw BroError.message("未能保存模型连接。") }
+                }
+                return consoleState()
+            }
+            return try manage(input, expected: r.workspace)
+        }
         if let expected = r.workspace, expected != workspace {
             throw BroError.message("当前布洛工作区与指定的工作区不符。请在布洛设置里切换。")
         }

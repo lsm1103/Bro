@@ -119,7 +119,7 @@ TOOLS = [
     tool("bro_inspect", "布洛页面详情", "仅供用户在布洛管理页查看资料和记录。", control_schema("state","detail"), private=True),
     tool("bro_manage", "管理我的布洛", "仅由用户在布洛管理页点击操作。", control_schema(
         "connect","disconnect","project","saveNote","deleteNote","agent","index","create","discover","join",
-        "makeCode","useCode","cancelCode","approveCode",
+        "provider","makeCode","useCode","cancelCode","approveCode",
         "profile","personal","bind","confirm","refuse","unbind","invite","accept","decline","withdraw","removeMember","update",
         "applyNearby","confirmNearby","visibility","broName","projectMembers","stopProject","leaveProject",
         "cancelJoin","copyInvite","cancelInvite","decide","remove","leave","network","pause","auto","publish",

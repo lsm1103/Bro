@@ -74,7 +74,7 @@ extension CodexService {
         }
         let profile: Output = [
             "id": bro.myID, "name": bro.name, "broName": bro.broName, "visible": bro.visible, "ready": bro.ready,
-            "paused": bro.paused, "running": live.running, "provider": model.primary.provider.displayName,
+            "paused": bro.paused, "running": live.running, "provider": model.primary.provider.displayName, "providerID": model.primary.provider.rawValue,
             "issue": bro.issue.isEmpty ? desk.issue ?? "" : bro.issue,
             "migrating": model.team.local != nil && !bro.settings.migrationDone
         ]

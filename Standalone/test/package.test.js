@@ -72,6 +72,17 @@ test(
     assert.ok(state._meta.bro.managed);
     assert.ok(!state.structuredContent);
     const context = state._meta.bro.context;
+    assert.equal(state._meta.bro.shortInvite.digits, "");
+    assert.equal(state._meta.bro.update.supported, true);
+    for (const enabled of ["true", "false"]) {
+      const changed = await call("bro_manage", {
+        op: "update",
+        context,
+        fields: { kind: "automatic", enabled },
+      });
+      assert.equal(changed._meta.bro.update.automatic, enabled === "true");
+      assert.equal(changed.structuredContent, undefined);
+    }
     const created = await call("bro_manage", {
       op: "project",
       context,

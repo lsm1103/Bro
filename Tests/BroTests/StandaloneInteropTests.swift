@@ -39,6 +39,45 @@ private final class StandaloneProbe: @unchecked Sendable {
 }
 
 extension PeerNetworkTests {
+    func testStandaloneCodeBothDirections() async throws {
+        guard let node = ProcessInfo.processInfo.environment["BRO_STANDALONE_NODE"],
+              FileManager.default.isExecutableFile(atPath: node) else {
+            throw XCTSkip("八位邀请码互通测试需要独立插件 Node 环境。")
+        }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        for macInvites in [true, false] {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let probe = try StandaloneProbe(node: URL(fileURLWithPath: node),
+                script: root.appendingPathComponent("Standalone/test/probe.js"), directory: directory)
+            addTeardownBlock {
+                probe.stop()
+                try? FileManager.default.removeItem(at: directory)
+            }
+            let card = try JSONDecoder().decode(PeerCard.self, from: await probe.read())
+            let mac = try await make("甲")
+            try mac.update(name: "甲", broName: "甲的布洛", visible: false)
+            if macInvites {
+                try mac.makeCode()
+                _ = try await probe.call(["action":"useCode", "code":try XCTUnwrap(mac.codeInvitation?.digits)])
+            } else {
+                let result = try JSONSerialization.jsonObject(with: await probe.call(["action":"makeCode"])) as? [String:Any]
+                let state = try XCTUnwrap(result?["shortInvite"] as? [String:Any])
+                try mac.useCode(XCTUnwrap(state["digits"] as? String))
+            }
+            try await until("跨平台邀请码未到达", seconds: 10) { !mac.requests.isEmpty }
+            let request = try XCTUnwrap(mac.requests.first)
+            XCTAssertTrue(request.viaCode && request.code.isEmpty)
+            XCTAssertEqual(request.confirmed, !macInvites)
+            XCTAssertNil(mac.bindingID(card.person.id))
+            if macInvites { try mac.approveCode(request.id) }
+            else { _ = try await probe.call(["action":"approveCode"]) }
+            try await until("邀请人同意后未连接") { mac.isOnline(card.person.id) }
+            XCTAssertTrue(mac.projects.isEmpty)
+            mac.stop()
+            probe.stop()
+        }
+    }
+
     func testStandalonePluginInteroperatesWithMac081AndEncryptedDirect() async throws {
         guard let node = ProcessInfo.processInfo.environment["BRO_STANDALONE_NODE"],
               FileManager.default.isExecutableFile(atPath: node) else {
