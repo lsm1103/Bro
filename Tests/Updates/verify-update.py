@@ -19,7 +19,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 SWIFT = ROOT / "Sources/Bro/Updates"
 CODEX = Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
-OLD, NEW = "0.8.0", "0.8.2"
+OLD, NEW = "0.8.2", "0.8.3"
 
 
 def run(command, env=None, want=0, cwd=None):
@@ -258,7 +258,7 @@ def test(root, binary, plugin):
             verify(NEW)
             assert not retry.exists()
             print("新版握手成功，客户端和原有插件已同步。", flush=True)
-    backups = list((support / "Bro/Updates").glob("0.8.0-*/TongZhuo-TongZhuo.sqlite3"))
+    backups = list((support / "Bro/Updates").glob("0.8.2-*/TongZhuo-TongZhuo.sqlite3"))
     assert len(backups) == 4
     for backup in backups:
         run(["/usr/bin/codesign", "--verify", "--strict", "--deep", backup.parent / "布洛.previous"])

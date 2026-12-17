@@ -9,9 +9,9 @@
   <key>CFBundleIdentifier</key>
   <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
   <key>CFBundleVersion</key>
-  <string>12</string>
+  <string>13</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.8.2</string>
+  <string>0.8.3</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>布洛在本地网络寻找联系人，在双方确认后建立连接，并在授权范围内传递问题和答复。</string>
   <key>NSBonjourServices</key>
