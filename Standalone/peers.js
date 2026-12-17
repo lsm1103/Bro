@@ -473,6 +473,7 @@ export class Peers extends Ledger {
         Object.assign(this.s, JSON.parse(prior));
         throw e;
       }
+      l.delayed = a.delayed === true;
       l.remote = key;
       l.scopes = a.mesh.scopes;
       l.send("delivered", a.receipt);
@@ -553,7 +554,8 @@ export class Peers extends Ledger {
       this.incoming.delete(q.id);
       clearTimeout(timer);
     };
-    const timer = setTimeout(cancel, 155000);
+    q.delayed = !!l.delayed && q.delayed === true;
+    const timer = setTimeout(cancel, q.delayed ? 3610000 : 155000);
     this.incoming.set(q.id, { l, q, cancel });
     let result = { status: "failed", text: "", source: "" };
     try {
@@ -579,7 +581,7 @@ export class Peers extends Ledger {
     }
     cancel();
   }
-  async ask(m, pid, text, automatic = false, review = () => {}) {
+  async ask(m, pid, text, automatic = false, review = () => {}, options = {}) {
     check(
       validText(text) && this.ready(m, pid) && this.out.size < 12,
       "对方离线或不在授权范围",
@@ -588,7 +590,9 @@ export class Peers extends Ledger {
       p = this.project(pid),
       binding = this.s.links[m].bindingID;
     const q = {
-      id: id(),
+      id: options.id || id(),
+      previous: options.previous,
+      delayed: !!l.delayed && !!options.delayed,
       from: this.me.id,
       to: m,
       projectID: pid || undefined,
@@ -611,7 +615,7 @@ export class Peers extends Ledger {
         l.send("cancel", q.id);
         finish({ status: "cancelled" });
       };
-      const timer = setTimeout(cancel, 155000);
+      const timer = setTimeout(cancel, q.delayed ? 3610000 : 155000);
       this.out.set(q.id, { q, l, review, finish, cancel });
       l.send("ask", q);
     });

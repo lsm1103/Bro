@@ -135,3 +135,7 @@ textarea.editor{resize:vertical;min-height:66px;max-height:43vh;line-height:1.65
 .sheet .item .row{flex-wrap:wrap}
 .sheet .checkline{overflow-wrap:anywhere}
 @media(max-width:480px){.console .tabs{flex-wrap:wrap}.console .item .grow{min-width:35%}.console .item>.row{margin-left:auto}}
+.console .source-panel{margin:8px 0 16px;display:grid;gap:16px}
+.source-entry{border-top:1px solid var(--rule);padding-top:14px;min-width:0}
+.source-entry .source-ok{color:var(--accentText);font-size:13px;margin:4px 0 0}
+.source-entry .spread,.source-panel .row{flex-wrap:wrap}

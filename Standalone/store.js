@@ -37,6 +37,11 @@ export class Store {
         };
     const s = this.s;
     check(s.schema === 1, "插件版本与数据不兼容");
+    for (const g of s.shares)
+      if (g.member === "all" && !g.members)
+        g.members = {
+          ...s.net.projects.find((p) => p.id === g.pid)?.memberships,
+        };
     for (const a of s.logs)
       if (a.pending || a.status === "处理中") {
         a.pending = false;
@@ -58,6 +63,13 @@ export class Store {
   }
   removeProjectData(name, pid) {
     const s = this.s;
+    s.aliases = (s.aliases || []).filter((x) => x.name !== name);
+    for (const x of s.inputs || [])
+      if (x.project === name && /^p[0-9a-f]{64}$/.test(x.id))
+        fs.rmSync(path.join(this.dir, "CodexMemory", x.id + ".json"), {
+          force: true,
+        });
+    s.inputs = (s.inputs || []).filter((x) => x.project !== name);
     const memory = Object.values(s.memories || {}).find(
       (d) => d.project === name,
     );

@@ -20,9 +20,9 @@
           "visibility": [
             "app"
           ],
-          "resourceUri": "ui://bro/v0.8.7/workspace.html"
+          "resourceUri": "ui://bro/v0.8.8/workspace.html"
         },
-        "openai/outputTemplate": "ui://bro/v0.8.7/workspace.html",
+        "openai/outputTemplate": "ui://bro/v0.8.8/workspace.html",
         "openai/ui": {
           "entrypoints": [
             {
@@ -61,9 +61,9 @@
           "visibility": [
             "app"
           ],
-          "resourceUri": "ui://bro/v0.8.7/thread.html"
+          "resourceUri": "ui://bro/v0.8.8/thread.html"
         },
-        "openai/outputTemplate": "ui://bro/v0.8.7/thread.html",
+        "openai/outputTemplate": "ui://bro/v0.8.8/thread.html",
         "openai/ui": {
           "entrypoints": [
             {
@@ -238,7 +238,7 @@
               },
               "groupID": {
                 "type": "string",
-                "maxLength": 40,
+                "maxLength": 100,
                 "minLength": 0
               },
               "audience": {
@@ -499,7 +499,7 @@
               },
               "groupID": {
                 "type": "string",
-                "maxLength": 40,
+                "maxLength": 100,
                 "minLength": 0
               },
               "audience": {
@@ -745,9 +745,9 @@
             "model",
             "app"
           ],
-          "resourceUri": "ui://bro/v0.8.7/answer.html"
+          "resourceUri": "ui://bro/v0.8.8/answer.html"
         },
-        "openai/outputTemplate": "ui://bro/v0.8.7/answer.html"
+        "openai/outputTemplate": "ui://bro/v0.8.8/answer.html"
       }
     },
     {
@@ -831,9 +831,9 @@
             "model",
             "app"
           ],
-          "resourceUri": "ui://bro/v0.8.7/answer.html"
+          "resourceUri": "ui://bro/v0.8.8/answer.html"
         },
-        "openai/outputTemplate": "ui://bro/v0.8.7/answer.html"
+        "openai/outputTemplate": "ui://bro/v0.8.8/answer.html"
       }
     },
     {
@@ -929,9 +929,9 @@
             "model",
             "app"
           ],
-          "resourceUri": "ui://bro/v0.8.7/thread.html"
+          "resourceUri": "ui://bro/v0.8.8/thread.html"
         },
-        "openai/outputTemplate": "ui://bro/v0.8.7/thread.html"
+        "openai/outputTemplate": "ui://bro/v0.8.8/thread.html"
       }
     },
     {
@@ -1023,7 +1023,7 @@
   ],
   "resources": [
     {
-      "uri": "ui://bro/v0.8.7/workspace.html",
+      "uri": "ui://bro/v0.8.8/workspace.html",
       "name": "布洛",
       "mimeType": "text/html;profile=mcp-app",
       "_meta": {
@@ -1044,7 +1044,7 @@
       }
     },
     {
-      "uri": "ui://bro/v0.8.7/thread.html",
+      "uri": "ui://bro/v0.8.8/thread.html",
       "name": "本次协作",
       "mimeType": "text/html;profile=mcp-app",
       "_meta": {
@@ -1065,7 +1065,7 @@
       }
     },
     {
-      "uri": "ui://bro/v0.8.7/answer.html",
+      "uri": "ui://bro/v0.8.8/answer.html",
       "name": "布洛答复",
       "mimeType": "text/html;profile=mcp-app",
       "_meta": {

@@ -1,3 +1,10 @@
+import {
+  describe,
+  manageSources,
+  sources,
+  authorize,
+  permitted,
+} from "./sources.js";
 import { manageHistory, matchMemory } from "./history.js";
 import { line, person } from "./ledger.js";
 import { id, check, uuid, pin } from "./identity.js";
@@ -45,13 +52,13 @@ export class Workspace {
       ? this.net.s.invites.filter((i) => i.projectID === p.id).map((i) => i.id)
       : [];
     return {
-      hasMemory: !!memory,
+      hasMemory: !!sources(this.s, name).length,
       deleteVersion: pin(
         JSON.stringify([
           this.deletionKeys.get(name),
           p?.id,
           p?.revision,
-          memory,
+          sources(this.s, name),
           notes,
           invites,
         ]),
@@ -67,7 +74,8 @@ export class Workspace {
       p.memberships[this.net.me.id] === g.owner &&
       n?.version === g.version &&
       this.store.unchanged(n) &&
-      (g.member === "all" ||
+      ((g.member === "all" &&
+        (!m || (g.members?.[m] && g.members[m] === p.memberships[m]))) ||
         ((!m || g.member === m) && p.memberships[g.member] === g.membership))
     );
   }
@@ -167,6 +175,7 @@ export class Workspace {
         const p = this.group(name);
         return {
           name,
+          ...describe(this, name, p),
           ...this.deletionInfo(name, p),
           id: p?.id || "",
           revision: p?.revision || "",
@@ -286,6 +295,19 @@ export class Workspace {
         else s.provider = f.provider;
         break;
       case "update":
+        if (
+          [
+            "historyAlias",
+            "historySimulate",
+            "historyRead",
+            "historyCorrect",
+            "historyPick",
+            "historyRefresh",
+            "historyAttach",
+            "historyDetach",
+          ].includes(f.kind)
+        )
+          return manageSources(this, host, f);
         if (f.kind?.startsWith("history")) return manageHistory(this, host, f);
         if (f.kind === "editing") return {};
         check(this.updates, "请重新启动独立插件");
@@ -390,7 +412,10 @@ export class Workspace {
             "只能退出自己加入的项目",
           );
         } else check(!p || p.ownerID === n.me.id, "只能删除自己创建的项目");
-        check(!this.importing, "正在处理项目记忆，请稍后再试");
+        check(
+          !this.importing && !this.jobs?.size,
+          "正在处理项目记忆，请稍后再试",
+        );
         check(
           f.version === this.deletionInfo(name, p).deleteVersion,
           "项目已变化，请刷新后重新确认",
@@ -496,7 +521,8 @@ export class Workspace {
           document: m,
           title: doc.title,
           member,
-          recipient: target?.name || "全项目",
+          members: member === "all" ? { ...p.memberships } : undefined,
+          recipient: target?.name || "授权时的项目成员",
           level: "指定摘录",
           project: f.project,
           version: f.version,
@@ -510,6 +536,35 @@ export class Workspace {
       case "reject":
       case "reply": {
         const w = this.waiting.get(m);
+        if (op === "reply" && w?.setup === "permission") {
+          check(w.valid() && f.kind === "permission");
+          if (f.id && f.answer === "choose") {
+            w.finish("choose");
+            break;
+          }
+          const g = n.project(w.pid),
+            d = g && sources(s, label(g)).find((x) => x.id === f.value);
+          check(
+            d &&
+              d.version === f.version &&
+              w.options.some((o) => o.id === d.id && o.version === d.version) &&
+              g.memberships[w.requester],
+            "资料或成员已变化",
+          );
+          if (enabled)
+            authorize(this, d, g, [
+              ...new Set([
+                ...g.members
+                  .filter(
+                    (x) => x.id !== n.me.id && permitted(d, g, x.id, n.me.id),
+                  )
+                  .map((x) => x.id),
+                w.requester,
+              ]),
+            ]);
+          w.finish(d.id);
+          break;
+        }
         const value = w?.setup
           ? w.setup === "folder" &&
             f.kind === "folder" &&

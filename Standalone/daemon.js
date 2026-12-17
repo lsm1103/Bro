@@ -1,3 +1,4 @@
+import { background } from "./sources.js";
 import { notifyReview, reviewTarget, focusReview } from "./notifications.js";
 import fs from "node:fs";
 import http from "node:http";
@@ -66,6 +67,7 @@ export async function daemon(host) {
   const service = await openService(dir, host),
     token = secret(),
     pages = new Map();
+  background(service);
   service.updates = new Updates(service, version, host);
   function page(data, kind) {
     for (const [k, p] of pages) if (Date.now() > p.expires) pages.delete(k);

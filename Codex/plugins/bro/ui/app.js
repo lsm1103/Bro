@@ -218,12 +218,12 @@ let answerTimer,waitingSince=0,polling=false;
 function watchAnswer(){
   clearTimeout(answerTimer);
   if(view!=="answer"||!data?.pending||document.hidden||!root.querySelector(".answer"))return;
-  if(Date.now()-waitingSince>180000){
+  if(Date.now()-waitingSince>3610000){
     const label=root.querySelector(".pending .small");
     if(label)label.textContent="已暂停自动刷新。可点「查询进度」查看结果，无需重发。";
     return;
   }
-  answerTimer=setTimeout(()=>pollAnswer(false),Date.now()-waitingSince<20000?2000:5000);
+  answerTimer=setTimeout(()=>pollAnswer(false),Date.now()-waitingSince<20000?2000:Date.now()-waitingSince<180000?5000:20000);
 }
 async function pollAnswer(manual){
   const current=data;

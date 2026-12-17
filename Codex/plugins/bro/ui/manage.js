@@ -393,7 +393,7 @@ window.broConsole=(()=>{
   function inviteForm(p){
     const pending=data.invitations.filter(i=>!i.incoming&&i.projectID===p.id);
     const available=data.contacts.filter(m=>m.bound&&!p.memberIDs.includes(m.id)&&!pending.some(i=>i.person.id===m.id));
-    const list=stack(text("邀请加入「"+p.name+"」。对方接受后可向项目成员提问，并使用已向全项目开放的知识。"));
+    const list=stack(text("邀请加入「"+p.name+"」。对方接受后可向项目成员提问。新成员需要单独开放资料。"));
     for(const m of available){
       list.append(spread(row(avatar(m.name,m.id),lead(m.name,m.broName+" · "+(m.online?"在线":"离线，上线后送达"))),
         action("邀请",()=>change("invite",{...scopeOf(p),id:m.id},"已发出项目邀请，等待对方确认。"),"plus")));
@@ -424,14 +424,8 @@ window.broConsole=(()=>{
     for(const d of saved.projects){
       const p=current(d.project);
       const controls=row(action("查看记忆和索引",()=>memoryView(d)));
-      if(d.enabled||p?.shared)controls.append(action(d.enabled?"停止自动使用":"允许项目问答",()=>{
-        confirmation(d.enabled?"停止使用这份记忆？":"允许当前项目成员使用记忆？",
-          d.enabled?"保留本机文档和索引。":"「"+d.project+"」当前成员提问时，模型会先参考记忆，信息不足时会检索对话原话。请先检查资料。更新记忆或成员变动后需重新允许。",
-          d.enabled?"停止使用":"允许使用",async()=>{
-            await historyRequest("historyAuto",{id:d.id,version:d.version,confirmed:"true",enabled:String(!d.enabled),revision:p?.revision||""});
-            await memories();
-          });
-      }));
+      const doc=p?.sources?.find(x=>x.id===d.id);
+      if(doc)controls.append(action("资料与授权",()=>configure(p,doc)));
       controls.append(danger("移除",()=>confirmation("移除这份记忆？","删除布洛的本地记忆和索引，保留项目和 Codex 原对话。","移除",async()=>{
         await historyRequest("historyForget",{id:d.id,confirmed:"true"});await memories();
       },true)));
@@ -456,7 +450,8 @@ window.broConsole=(()=>{
     const options=[],list=stack(),status=muted("");
     for(const p of projects.filter(p=>p.count)){
       const prior=saved.find(d=>d.id===p.id);
-      const [line,b]=check(p.name+" · "+p.count+" 条对话"+(prior?" · 更新":""),false);
+      if(prior){list.append(action(p.name+" · 已关联，管理资料和授权",()=>{close();choose("projects","all",prior.project)}));continue}
+      const [line,b]=check(p.name+" · "+p.count+" 条对话",false);
       const name=entry("布洛项目名称",prior?.project||p.name.slice(0,48),48);
       name.hidden=true;name.readOnly=!!prior;b.onchange=()=>name.hidden=!b.checked;
       options.push({p,b,name});list.append(line,name);
@@ -475,9 +470,11 @@ window.broConsole=(()=>{
           done++;b.checked=false;name.hidden=true;
         }catch(e){status.textContent="已完成 "+done+" 个项目";return error(e.message)}
       }
-      if(dialog===sheet){close();await refresh();await memories()}
+      if(dialog===sheet){close();await refresh();
+        if(selected.length===1){const p=current(selected[0].name.value.trim());const d=p?.sources.find(x=>x.id===selected[0].p.id);if(d){choose("projects","all",p.name);return configure(p,d)}}
+        await memories()}
     };
-    modal("选择要导入的项目",stack(text("读取所选项目全部可用对话，在本机提取需求、决定和最近答复。已有同名布洛项目会关联到该项目。更新会关闭旧授权。"),all,list,status),[strong("允许读取并生成记忆",run)]);
+    modal("选择要导入的项目",stack(text("读取所选项目全部可用对话，在本机提取需求、决定和最近答复。已有同名布洛项目会关联到该项目。如需开启自动整理和成员问答，请在项目中设置资料与授权。"),all,list,status),[strong("允许读取并生成记忆",run)]);
   }
   async function historySource(projectMode,question,target,accept){
     target.replaceChildren(muted("正在获取本机 Codex 目录…"));
@@ -545,7 +542,7 @@ window.broConsole=(()=>{
     invitations(n);
     listing(n,data.projects,p=>{
       const invited=data.invitations.filter(i=>!i.incoming&&p.id===i.projectID).length;
-      const details=[p.shared?(p.mine?"我创建":"我加入"):"仅本机",p.members.length+" 人",p.notes+" 份知识",invited?"待确认 "+invited+" 人":""];
+      const details=[p.shared?(p.mine?"我创建":"我加入"):"仅本机",p.members.length+" 人",p.notes+" 份知识",p.sources?.length?p.sources.length+" 个来源":"",invited?"待确认 "+invited+" 人":""];
       const view=()=>choose("projects","all",p.name);
       return el("article","item",el("div","idIcon",icon("projects")),
         el("div","grow",action(p.name,view,null,"nameLink"),text(details.filter(Boolean).join(" · "))),
@@ -553,13 +550,114 @@ window.broConsole=(()=>{
           deleteProjectButton(p,true),action("查看项目",view,"arrow","icon")));
     },"还没有项目",{emptyAction:action("新建项目",addProject,"plus")});
   }
+  const sourceFields=(p,d)=>({...scopeOf(p),id:d.id,version:d.version,confirmed:"true"});
+  async function saveSource(kind,fields,msg){
+    await historyRequest(kind,{...fields,confirmed:"true"});
+    close();await refresh();notify(msg);
+  }
+  function showSources(n,p){
+    const list=p.sources||[],people=p.members.filter(m=>!m.mine);
+    const panel=el("section","policy source-panel");
+    const alias=()=>{
+      const names=entry("多个别名用逗号分隔",p.aliases.join("、"),580);
+      modal("项目别名",field("仅添加你确认属于同一项目的名称",names,"只在本机识别问题，不合并项目或共享权限。"),
+        [strong("保存",()=>saveSource("historyAlias",{...scopeOf(p),value:names.value},"别名已更新"))]);
+    };
+    panel.append(spread(lead("项目记忆",p.aliases?.length?"别名 · "+p.aliases.join("、"):"用授权资料回答同事的项目问题"),action("设置别名",alias,"edit")));
+    for(const d of list){
+      const recipients=people.filter(m=>d.members.includes(m.id)).map(m=>m.name);
+      const line=[d.type,d.count!=null?d.count+(d.type==="文件夹"?" 个文件":" 条对话"):"",d.skipped?d.skipped+" 条不可用":"",d.live?"自动更新":"手动更新",
+        d.updated?asDate(d.updated/1000):"",d.processing?"整理中":d.ready?"已生成摘要":"原文索引"].filter(Boolean).join(" · ");
+      panel.append(el("div","source-entry",spread(lead(d.title,line),
+        row(d.version?action("查看记忆",()=>viewSource(p,d)):null,action("设置授权",()=>configure(p,d),"grants"))),
+        text(recipients.length?"允许提问 · "+recipients.join("、"):"仅自己可见",recipients.length?"source-ok":"subtle"),
+        d.warning?muted(d.warning):null,d.partial?muted("摘要仅覆盖部分内容，问答时会回查原文。"):null));
+    }
+    if(!list.length)panel.append(text("关联 Codex 项目、单条对话或本地文件夹，选择允许提问的成员。知识库的共享摘录也会参与回答。"));
+    panel.append(row(strong("添加资料",()=>addSource(p),"plus"),
+      list.length?action("更新记忆",()=>confirmation("更新项目资料？","重新读取所有来源，包括手动更新的来源。新内容沿用各自的成员授权，已开启 AI 整理的资料会重新生成摘要。","更新",()=>saveSource("historyRefresh",scopeOf(p),"正在后台更新")),"refresh"):null,
+      people.length?action("模拟同事提问",()=>simulate(p),"chat"):null));
+    n.append(panel);
+  }
+  async function viewSource(p,d){
+    const r=await historyRequest("historyRead",sourceFields(p,d)),correction=area("例如，已完成开发，尚未验收。",r.correction,3,3000);
+    modal(d.title+" · 项目记忆",stack(r.path?muted(r.path):null,field("本人更正",correction,"同样用于回答已授权成员。来源更新后需重新核对。"),text(r.body||"暂无可用内容","pre")),
+      [strong("保存更正",()=>saveSource("historyCorrect",{...sourceFields(p,d),body:correction.value},"已保存"))],"关闭");
+  }
+  function addSource(p){
+    const pick=async type=>{
+      if(type==="folder")return configure(p,null,{display:type});
+      const cat=await historyRequest("historyList"),isProject=type==="project";
+      const items=isProject?cat.projects.filter(t=>t.count):cat.threads;
+      const search=entry("搜索名称"),list=select([]);
+      const update=()=>{
+        list.replaceChildren();
+        for(const t of items){
+          const name=isProject?t.name+" · "+t.count+" 条对话":[t.project,t.title].filter(Boolean).join(" / ");
+          if(name.toLowerCase().includes(search.value.trim().toLowerCase()))list.append(new Option(name,t.id));
+        }
+      };
+      search.oninput=update;update();
+      modal(isProject?"选择 Codex 项目":"选择 Codex 对话",stack(search,list),
+        [strong("下一步",()=>{
+          const t=items.find(t=>t.id===list.value);if(!t)return error("请选择一项");
+          if(p.sources.some(x=>x.id===t.id))return error("已关联，请直接在资料旁设置授权。");
+          configure(p,null,{display:type,value:t.id,title:t.title||t.name});
+        })]);
+    };
+    modal("添加到「"+p.name+"」",stack(action("Codex 项目",()=>pick("project"),"projects"),
+      action("Codex 对话",()=>pick("thread"),"chat"),action("本地文件夹",()=>pick("folder"),"projects"),
+      action("知识库摘录",()=>{close();choose("knowledge","all",p.name)},"knowledge")));
+  }
+  function configure(p,d,add={}){
+    const body=stack(lead(d?.title||add.title||"本地文件夹","关联到「"+p.name+"」"));
+    const folder=entry("输入项目目录的完整路径","",2000);
+    if(add.display==="folder")body.append(field("文件夹",folder,"仅文本、文档和代码。请选择专用目录，移除私密文件。"),action("选择文件夹",async()=>{
+      const r=await historyRequest("historyPick",scopeOf(p));if(r.path)folder.value=r.path;
+    },"projects"));
+    const [line,live]=check("自动跟随新增和变更的内容",d?d.live:true);
+    const [model,ai]=check("让 AI 整理需求、进展、决定和依据",d?d.ai:true);
+    body.append(line,model,muted("自动更新约每 5 分钟检查一次。整理和回答会将相关内容交给已配置的模型，可能消耗额度。"));
+    body.append(el("h3","","允许哪些成员提问"));
+    const members=[];
+    for(const m of p.members.filter(m=>!m.mine)){
+      const [line,b]=check(m.name,d?.members.includes(m.id)||false);body.append(line);members.push({id:m.id,b});
+    }
+    body.append(muted("未选成员时仅自己可见。所选成员可通过回答了解本来源内容及后续更新。新成员需单独允许。"));
+    const work=select(Object.entries(workNames),p.policy.work);
+    if(p.shared)body.append(field("整个项目的回答方式",work));
+    const save=async()=>{
+      const f={...scopeOf(p),confirmed:"true",enabled:String(live.checked),primary:String(ai.checked),members:members.filter(x=>x.b.checked).map(x=>x.id).join(",")};
+      if(d)Object.assign(f,sourceFields(p,d));
+      else if(add.display==="project"){
+        const saved=await historyRequest("historyImport",{...scopeOf(p),id:add.value,confirmed:"true"});
+        Object.assign(f,{id:saved.id,version:saved.version});
+      }else Object.assign(f,add,{value:add.display==="folder"?folder.value.trim():add.value});
+      if(p.shared)f.work=work.value;
+      await saveSource("historyAttach",f,"已保存资料和成员权限");
+    };
+    modal(d?"资料与授权":"关联资料",body,[d?danger("移除来源",()=>confirmation("移除这份资料？","移除本机记忆、索引和授权。原文件及 Codex 对话保留。","移除",()=>saveSource("historyDetach",sourceFields(p,d),"已移除"),true)):null,strong(d?"保存设置":"关联并整理",save)].filter(Boolean));
+  }
+  function simulate(p){
+    const person=select(p.members.filter(m=>!m.mine).map(m=>[m.id,m.name]));
+    const q=area("请输入同事可能会问的问题","项目目前有哪些需求？各自进展如何？",3),result=stack();
+    modal("模拟同事提问",stack(muted("按成员的实际权限在本机模拟，不向同事发送消息。会调用当前模型。"),
+      field("以谁的权限提问",person),field("问题",q),result),[strong("开始模拟",async()=>{
+        result.replaceChildren(muted("正在核对权限、资料和回答依据…"));
+        try{
+          const r=await historyRequest("historySimulate",{...scopeOf(p),member:person.value,answer:q.value});
+          result.replaceChildren(...r.trace.map(muted),info("预期答复",r.answer));
+        }catch(e){result.replaceChildren(text(e.message))}
+      })],"关闭");
+  }
   function projectDetail(n,p){
     const canInvite=p.mine&&data.profile.ready&&(p.shared||!p.protected);
     n.append(action("我的项目",()=>choose("projects"),"back","plain"),
       el("div","heading spread",el("div","grow",el("h1","",p.name),text(p.shared?(p.mine?"我创建的项目":"我加入的项目"):"本机项目")),
         canInvite?strong("邀请联系人",()=>inviteForm(p),"plus"):null));
     if(!p.shared&&p.protected)n.append(el("div","hint",data.profile.migrating?"旧版项目首次升级，正在等待与原创建者核对身份。核对完成后，成员之间可以直接问答。":"暂时无法读取原项目设置。原有成员和授权已保留，请检查插件状态。"));
-    n.append(row(action("Codex 项目记忆",memories,"knowledge"),action("知识库 · "+p.notes,()=>choose("knowledge","all",p.name),"knowledge"),
+    showSources(n,p);
+    n.append(row(action("知识库 · "+p.notes,()=>choose("knowledge","all",p.name),"knowledge"),
       action("共享授权",()=>choose("grants","all",p.name),"grants")));
     if(p.shared)n.append(el("section","policy scope-settings",
       spread(lead("别人问我",workNames[p.policy.work]+(p.policy.purpose?" · "+p.policy.purpose:"")),action("回答范围",()=>policyForm(p),"settings")),
@@ -635,17 +733,17 @@ window.broConsole=(()=>{
     const enabled=data.grants.filter(g=>g.id!==previous?.id&&g.active&&g.type==="share"&&g.document===id);
     const access=current(doc.project);
     const options=(access?.members||[]).filter(m=>!m.mine).filter(m=>(!access?.memberIDs||access.memberIDs.includes(m.id))&&!enabled.some(g=>g.member===m.id)).map(m=>[m.id,"只给 "+m.name]);
-    if(!enabled.length)options.unshift(["all","项目全员 · "+doc.project]);
+    if(!enabled.length)options.unshift(["all","当前全员 · "+doc.project]);
     if(!options.length)throw new Error("所有当前成员都已获得单独共享。");
     if(previous&&!options.some(([v])=>v===previous.member))throw new Error("成员已变化，请刷新。");
     const p=select(options,previous?.member||"all");
     const old=previous?await get("share",previous.id):null;
     const excerpt=area("在这里保留想共享的原文段落",old?.answer??(doc.body.length<=12000?doc.body:""),7,12000);
-    const help=muted("包括今后接受邀请加入这个项目的成员。");
-    p.onchange=()=>{help.textContent=p.value==="all"?"包括今后接受邀请加入这个项目的成员。":"只有选中的这位同事提问时，AI 才能使用这段知识。"};
+    const help=muted("仅限当前成员，后加入的人不会自动获得权限。");
+    p.onchange=()=>{help.textContent=p.value==="all"?"仅限当前成员，后加入的人不会自动获得权限。":"只有选中的这位同事提问时，AI 才能使用这段知识。"};
     p.onchange();
     const confirmShare=async()=>{
-      if(enabled.some(g=>g.member==="all"))return error("这份资料已向全体成员共享。请先撤销原共享，再调整范围。");
+      if(enabled.some(g=>g.member==="all"))return error("这份资料已按成员名单共享。请先撤销原共享，再调整范围。");
       if(enabled.length&&(p.value==="all"||enabled.some(g=>g.member===p.value)))return error("这份资料已经向所选同事共享，请先撤销原共享。");
       await change("share",{...scopeOf(access),id,version:doc.version,member:p.value,excerpt:excerpt.value,previous:previous?.id},
         previous?"已更新共享范围。":"已共享选中的知识。");
@@ -664,7 +762,7 @@ window.broConsole=(()=>{
     const other=select(limits,policy.other),files=select(limits,policy.files),personal=select(limits,policy.personal);
     const scope=area("例如，负责练习系统的作答、提交与错题回顾。",policy.purpose,3,600);
     modal(p.name+" · 回答范围",stack(
-      field("本项目的工作问题",work,"直接答可使用你主动共享的项目资料，不自动读取历史聊天。"),
+      field("本项目的工作问题",work,"仅使用你在项目中允许的来源和共享摘录。"),
       field("项目职责 · 可不填",scope,"用一句话说明项目负责什么，帮助 AI 判断提问范围。"),
       el("div","boundary",field("其他项目的事务",other),field("未共享的文件或文件夹",files),field("私人问题",personal)),
       text("「只转给我」仅让你手动决定是否回复，不会授权 AI 打开其他项目、文件或私人资料。"),
@@ -682,7 +780,7 @@ window.broConsole=(()=>{
     if(group==="all"){
       for(const p of data.projects.filter(p=>p.shared&&(!project||p.name===project))){
         n.append(el("div","scope-line",lead(p.name,workNames[p.policy.work]+(p.autoConsult?" · 允许自动咨询":" · 仅点名咨询")),
-          action("回答范围",()=>policyForm(p),"settings")));
+          row(action("资料与授权",()=>choose("projects","all",p.name)),action("回答范围",()=>policyForm(p),"settings"))));
       }
       n.append(spread(el("h2","list-heading","共享资料"),action("选择知识",()=>choose("knowledge","all",project),"knowledge")));
     }
@@ -787,7 +885,14 @@ window.broConsole=(()=>{
     const clock=muted(""),body=stack(info(v.person+" 问",v.question),clock);
     const skip=action("不授权并礼貌回复",()=>change("reject",{id:a.id},"已提交礼貌回复"));
     let send,title;
-    if(v.setup==="folder"){
+    if(v.setup==="permission"){
+      const picker=select(v.options.map(x=>[x.id,x.title]));
+      const approve=on=>{const d=v.options.find(x=>x.id===picker.value);return change("reply",{id:a.id,kind:v.setup,value:d.id,version:d.version,enabled:on},"已授权，将继续回答原问题")};
+      title="允许使用「"+v.project+"」的资料吗？";
+      body.append(field("已关联的资料",picker,"允许后将由当前模型根据所选资料回答。以后允许仅适用于这位成员和这个来源，含已设置的持续更新。"),
+        row(action("以后都允许",()=>approve(true)),action("换一份资料",()=>change("reply",{id:a.id,kind:v.setup,answer:"choose"}))));
+      send=strong("仅允许本次",()=>approve(false));
+    }else if(v.setup==="folder"){
       title="选择这次回答的资料";
       const picker=el("input","editor");picker.type="file";picker.multiple=true;
       if("webkitdirectory" in picker)picker.webkitdirectory=true;
@@ -878,6 +983,7 @@ window.broConsole=(()=>{
     if(v.pending&&v.setup&&v.setup!=="confirm")return setupForm(a,v);
     const body=stack(row(badge(v.project||"联系人直问"),badge(v.status),muted(asDate(a.date))),info(incoming?"收到的问题":"发出的问题",v.question));
     if(incoming){
+      if(v.references?.length)body.append(info("已核对的来源",v.references.join("、")));
       if(v.scope)body.append(info("范围判断",v.scope));
       if(v.catalog?.length)body.append(el("details","source",el("summary","",icon("arrow"),"模型可见的目录标题 · "+v.catalog.length),text(v.catalog.join("\n"),"pre")));
       body.append(v.material?el("details","source",el("summary","",icon("arrow"),"本次使用的正文 · "+v.source),text(v.material,"pre")):

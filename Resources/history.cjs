@@ -128,7 +128,11 @@ function message(line) {
     !safe(text)
   )
     return;
-  return { text, who: m.role === "user" ? "提问" : "答复" };
+  return {
+    text,
+    date: typeof row.timestamp === "string" ? row.timestamp.slice(0, 16) : "",
+    who: m.role === "user" ? "提问" : "答复",
+  };
 }
 async function* blocks(fd) {
   for await (const block of fs.createReadStream(null, { fd, autoClose: false }))
@@ -167,6 +171,7 @@ async function scan(t) {
             hash(x).slice(0, 8),
           );
           rows.push({
+            date: m.date,
             pos,
             len: line.length,
             digest: hash(line),
@@ -257,12 +262,361 @@ function search(threads, available, question, quotes) {
   }
   return body.trim().slice(0, 11500);
 }
+// 持续来源只在用户选择的根内查找普通文本。索引保留摘要和行指纹，原文按需读取。
+function directory(folder) {
+  const root = fs.realpathSync(folder),
+    files = [];
+  if (
+    root !== folder ||
+    root === path.parse(root).root ||
+    root === os.homedir() ||
+    root === home
+  )
+    fail("请选择具体项目目录。");
+  let skipped = 0,
+    visited = 0,
+    total = 0;
+  function visit(base, depth) {
+    for (const e of fs.readdirSync(base, { withFileTypes: true })) {
+      if (
+        ++visited > 50000 ||
+        files.length >= 3000 ||
+        total > 96 * 1024 * 1024
+      ) {
+        skipped++;
+        break;
+      }
+      if (
+        /^(?:\.|node_modules$|vendor$|build$|dist$|coverage$|target$)|secret|credential|password|private[_-]?key|密钥|密码|\.min\./i.test(
+          e.name,
+        )
+      )
+        continue;
+      const file = path.join(base, e.name);
+      try {
+        if (e.isSymbolicLink() || fs.realpathSync(file) !== file) continue;
+        if (e.isDirectory()) {
+          if (depth < 15) visit(file, depth + 1);
+          else skipped++;
+          continue;
+        }
+        if (
+          !e.isFile() ||
+          !/[.](mdx?|txt|rst|js|ts|tsx|jsx|py|swift|kt|java|go|rs|vue|html|css|c|cpp|h|cs|rb|sql|dart)$/i.test(
+            e.name,
+          )
+        )
+          continue;
+        const st = fs.lstatSync(file);
+        if (st.nlink !== 1 || st.size > 1048576 || !st.size) {
+          skipped++;
+          continue;
+        }
+        total += st.size;
+        const title = path.relative(root, file);
+        if (safe(title))
+          files.push({ file, title, id: hash(title), folder: root });
+      } catch {
+        skipped++;
+      }
+    }
+  }
+  visit(root, 0);
+  return { files, skipped };
+}
+function fileText(t) {
+  if (
+    fs.realpathSync(t.file) !== t.file ||
+    !t.file.startsWith(t.folder + path.sep)
+  )
+    fail("文件位置已改变");
+  const fd = fs.openSync(
+    t.file,
+    fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0),
+  );
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.nlink !== 1 || st.size > 1048576) return "";
+    const text = fs.readFileSync(fd, "utf8");
+    return text.includes("\0") || !safe(text) ? "" : text;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+function stamp(t) {
+  if (!t.folder) fs.closeSync(openThread(t));
+  const st = fs.statSync(t.file);
+  return [st.size, st.mtimeMs, st.ctimeMs, t.title].join("/");
+}
+function extract(rows, keywords) {
+  const words = [...terms(keywords)],
+    ranked = [];
+  for (const [i, r] of rows.entries()) {
+    const text = r.text.toLowerCase(),
+      score = words.reduce((n, w) => n + Number(text.includes(w)), 0);
+    ranked.push({ ...r, score, i });
+  }
+  return ranked.sort((a, b) => b.score - a.score || b.i - a.i);
+}
+function sourceRows(t, entry, start = 0) {
+  if (t.folder) {
+    const text = fileText(t);
+    if (!text || hash(text) !== entry.digest) return [];
+    return text
+      .match(/[\s\S]{1,1400}/g)
+      .map((text, i) => ({ text, at: "段" + (i + 1) }));
+  }
+  const fd = openThread(t),
+    out = [];
+  try {
+    for (const [i, r] of entry.rows.entries()) {
+      if (i < start) continue;
+      const buf = Buffer.alloc(r.len);
+      fs.readSync(fd, buf, 0, r.len, r.pos);
+      if (hash(buf) !== r.digest) return [];
+      const m = message(buf);
+      if (!m) return [];
+      out.push({
+        text: m.text,
+        at: [r.date, m.who, i + 1].filter(Boolean).join(" "),
+      });
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return out;
+}
+async function collect(
+  { dir, id, kind, folder, thread, project, version, question, previous, live },
+  file,
+) {
+  const prior = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : null;
+  if (version && prior?.version !== version) fail("资料已更新，请刷新。");
+  let files,
+    skipped = 0;
+  if (folder) ({ files, skipped } = directory(folder));
+  else {
+    const { all, projects } = catalog();
+    files = thread
+      ? all.filter((t) => t.id === thread)
+      : projects.find((p) => p.id === id)?.threads;
+    if (!files) fail("Codex 项目已移除。");
+  }
+  const map = new Map(files.map((t) => [t.id, t])),
+    old = new Map(prior?.threads.map((t) => [t.id, t]));
+  if (kind === "historySync") {
+    const threads = [];
+    for (const t of files) {
+      try {
+        const mark = stamp(t),
+          o = old.get(t.id);
+        if (o?.mark === mark) {
+          threads.push(o);
+          continue;
+        }
+        let item;
+        if (t.folder) {
+          const text = fileText(t);
+          if (text)
+            item = {
+              id: t.id,
+              title: t.title,
+              summary: clean(text).slice(0, 360),
+              digest: hash(text),
+              rows: [],
+            };
+        } else {
+          item = await scan(t);
+          if (!item.rows.length) item = null;
+        }
+        if (!item || stamp(t) !== mark) {
+          skipped++;
+          continue;
+        }
+        threads.push({ ...item, mark });
+      } catch {
+        skipped++;
+      }
+    }
+    if (!threads.length && !prior)
+      fail("没有可读取的资料，请检查来源和本机文件。");
+    const changed =
+      !prior ||
+      prior.skipped !== skipped ||
+      threads.length !== old.size ||
+      threads.some((t) => old.get(t.id)?.mark !== t.mark);
+    const doc = changed
+      ? {
+          id,
+          project,
+          threads,
+          skipped,
+          version: crypto.randomUUID(),
+          updated: Date.now(),
+          body: threads
+            .map((t) => "## " + t.title + "\n" + t.summary)
+            .join("\n\n")
+            .slice(0, 115000),
+        }
+      : prior;
+    if (changed) {
+      const tmp = file + "." + crypto.randomUUID();
+      fs.writeFileSync(tmp, JSON.stringify(doc), { flag: "wx", mode: 0o600 });
+      fs.renameSync(tmp, file);
+    }
+    return {
+      version: doc.version,
+      count: threads.length,
+      skipped,
+      updated: doc.updated,
+      changed,
+    };
+  }
+  const parts = [],
+    current = {},
+    offsets = {},
+    overview =
+      /哪些|进度|进展|最近|近期|汇总|概况|现状|总结|在做|待办|风险/.test(
+        question,
+      );
+  let missing = 0;
+  for (const t of prior.threads) {
+    const f = map.get(t.id);
+    try {
+      if (!f || !fs.existsSync(f.file) || (t.mark && stamp(f) !== t.mark)) {
+        missing++;
+        continue;
+      }
+      current[t.id] = hash(t.mark || stamp(f));
+      if (kind === "historyDigest" && !folder && previous?.[t.id]) {
+        const prev = previous[t.id];
+        if (
+          prev.count <= t.rows.length &&
+          prev.digest ===
+            hash(
+              JSON.stringify(t.rows.slice(0, prev.count).map((r) => r.digest)),
+            )
+        )
+          offsets[t.id] = prev.count;
+      }
+      if (
+        kind === "historyValidate" ||
+        (kind === "historyDigest" && previous?.[t.id]?.mark === current[t.id])
+      )
+        continue;
+      parts.push({
+        t,
+        f,
+        score: extract([{ text: t.title + " " + t.summary }], question)[0]
+          .score,
+      });
+    } catch {
+      missing++;
+    }
+  }
+  const signature = hash(JSON.stringify(current));
+  if (kind === "historyValidate") return { missing, signature };
+  const digest = kind === "historyDigest",
+    limit = digest ? 48000 : 16000;
+  const fingerprints = {},
+    reset = Object.keys(previous || {}).some(
+      (k) => current[k] !== previous[k].mark && offsets[k] === undefined,
+    );
+  if (digest && reset) return { reset: true };
+  if (digest)
+    for (const t of prior.threads)
+      fingerprints[t.id] = {
+        mark: current[t.id],
+        count: t.rows.length,
+        digest: hash(JSON.stringify(t.rows.map((r) => r.digest))),
+      };
+
+  let body = "",
+    used = 0,
+    omitted = 0;
+  const snippets = [];
+  for (const { t, f, score } of parts.sort((a, b) => b.score - a.score)) {
+    if (digest && body.length >= limit) {
+      omitted++;
+      continue;
+    }
+    try {
+      if (digest && offsets[t.id] === t.rows.length) continue;
+      const rows = sourceRows(f, t, offsets[t.id]);
+      if (!rows.length) {
+        missing++;
+        continue;
+      }
+      const head = "【" + t.title + "】";
+      if (digest) {
+        if (rows.some((r) => r.text.length > 2800)) omitted++;
+        const block =
+          head +
+          "\n" +
+          rows.map((r) => r.at + " " + r.text.slice(0, 2800)).join("\n");
+        if (block.length > 12000) omitted++;
+        body +=
+          (block.length > 12000
+            ? block.slice(0, 2400) + "\n…\n" + block.slice(-9600)
+            : block) + "\n";
+      } else {
+        const ranked = extract(rows, question);
+        const picks = overview
+          ? [...rows.slice(-2).reverse(), ...ranked.slice(0, 2)]
+          : ranked.slice(0, 5);
+        for (const r of picks)
+          snippets.push({
+            score: score + (r.score || 0),
+            id: t.id,
+            text: head + r.at + " " + r.text.slice(0, 2300),
+          });
+      }
+    } catch {
+      missing++;
+    }
+  }
+  if (!digest) {
+    const seen = new Set(),
+      ids = new Set();
+    const sorted = snippets.sort((a, b) => b.score - a.score);
+    for (const r of [
+      ...sorted.filter((r) => !ids.has(r.id) && ids.add(r.id)),
+      ...sorted,
+    ]) {
+      if (body.length >= limit) break;
+      if (!seen.has(r.text)) {
+        body += r.text + "\n";
+        seen.add(r.text);
+        used++;
+      }
+    }
+  }
+  return {
+    body: body.slice(0, limit),
+    signature,
+    missing,
+    current: digest ? fingerprints : undefined,
+    used,
+    omitted: omitted + Number(body.length > limit),
+  };
+}
+
 async function run({ dir, kind, id, project, question = "", version }) {
   const root = path.join(dir, "CodexMemory");
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const file = (key) => path.join(root, key + ".json");
   const valid = (key) => /^p[0-9a-f]{64}$/.test(key);
   const read = (key) => JSON.parse(fs.readFileSync(file(key), "utf8"));
+  if (
+    [
+      "historySync",
+      "historyDigest",
+      "historyEvidence",
+      "historyValidate",
+    ].includes(kind) &&
+    valid(id)
+  )
+    return collect(arguments[0], file(id));
   if (kind === "historyForget" && valid(id)) {
     fs.rmSync(file(id), { force: true });
     return {};
@@ -341,7 +695,8 @@ async function run({ dir, kind, id, project, question = "", version }) {
     const tmp = file(id) + "." + crypto.randomUUID();
     fs.writeFileSync(tmp, JSON.stringify(doc), { flag: "wx", mode: 0o600 });
     fs.renameSync(tmp, file(id));
-  } else if (["historyFind", "historyQuote", "historyPreview"].includes(kind)) doc = read(id);
+  } else if (["historyFind", "historyQuote", "historyPreview"].includes(kind))
+    doc = read(id);
   else fail("操作不可用。");
   if (version && doc.version !== version) fail("记忆已更新，请重新授权。");
   return {
@@ -350,9 +705,11 @@ async function run({ dir, kind, id, project, question = "", version }) {
     project: doc.project,
     count: doc.threads.length,
     skipped: doc.skipped,
-    body: kind==="historyPreview"
-      ? search(doc.threads,members,question,false) || search(doc.threads,members,question,true)
-      : search(doc.threads, members, question, kind === "historyQuote"),
+    body:
+      kind === "historyPreview"
+        ? search(doc.threads, members, question, false) ||
+          search(doc.threads, members, question, true)
+        : search(doc.threads, members, question, kind === "historyQuote"),
   };
 }
 let data = "";

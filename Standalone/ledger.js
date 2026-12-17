@@ -358,6 +358,7 @@ export class Ledger {
         notices.push(notice);
     }
     return {
+      delayed: true,
       receipt: id(),
       person: this.me,
       bindingID: this.s.links[m].bindingID,

@@ -1,3 +1,4 @@
+import { matches, permitted } from "./sources.js";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import { check } from "./identity.js";
@@ -35,13 +36,7 @@ export function history(dir, fields) {
 export function matchMemory(s, project, question) {
   const docs = Object.values(s.memories || {});
   if (project) return docs.find((d) => d.project === project);
-  const normalize = (x) =>
-    x.normalize("NFKC").toLowerCase().replace(/\s+/gu, "");
-  const q = normalize(question);
-  const candidates = s.local.filter((name) => {
-    const key = normalize(name);
-    return key.length >= 2 && q.includes(key);
-  });
+  const candidates = matches(s, question);
   return candidates.length === 1
     ? docs.find((d) => d.project === candidates[0])
     : undefined;
@@ -53,11 +48,18 @@ export async function manageHistory(service, host, f) {
   const doc = Object.hasOwn(docs, id) ? docs[id] : null;
   const group = doc && service.group(doc.project);
   const active = (d, p) =>
-    !!(p && d.group === p.id && d.revision === p.revision);
+    !!p?.members.some(
+      (x) =>
+        x.id !== service.net.me.id && permitted(d, p, x.id, service.net.me.id),
+    );
   if (kind === "historySaved")
     return {
       projects: Object.values(docs).map((d) => ({
-        ...d,
+        id: d.id,
+        version: d.version,
+        project: d.project,
+        count: d.count,
+        skipped: d.skipped,
         enabled: active(d, service.group(d.project)),
       })),
     };
@@ -92,6 +94,7 @@ export async function manageHistory(service, host, f) {
     return result;
   }
   if (kind === "historyAuto") {
+    check(!doc.access, "请在项目中按成员设置授权");
     if (f.enabled === "true") {
       check(
         group && group.revision === f.revision && doc.version === f.version,
@@ -109,12 +112,16 @@ export async function manageHistory(service, host, f) {
   if (kind === "historyImport") {
     check(
       line(project, 48) &&
-        (!doc || doc.project === project) &&
+        (!doc || (!doc.access && doc.project === project)) &&
         !Object.values(docs).some((d) => d.id !== id && d.project === project),
       "项目名称已关联其他记忆，请换个名字。",
     );
   }
-  if (write) check(!service.importing, "正在处理其他项目，请稍后再试");
+  if (write)
+    check(
+      !service.jobs?.size && !service.importing,
+      "正在处理其他项目，请稍后再试",
+    );
   if (write) service.importing = true;
   try {
     const result = await history(store.dir, {
