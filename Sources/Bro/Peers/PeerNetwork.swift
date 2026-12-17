@@ -21,13 +21,15 @@ final class PeerNetwork: ObservableObject {
     var onCancel: ((String) -> Void)?
     var onChange: (() -> Void)?
     var hasPendingWork: Bool {
-        !requests.isEmpty || !outgoing.isEmpty || !incoming.isEmpty ||
+        codeSearch != nil || codeInvitation != nil || !requests.isEmpty || !outgoing.isEmpty || !incoming.isEmpty ||
             sessions.values.contains { $0.pairing }
     }
 
     private var store: LocalStore?
     private(set) var ledger: PeerLedger?
     private(set) var loopbackOnly = false
+    @Published var codeInvitation: CodeInvitation?
+    @Published var codeSearch: CodeSearch?
     var identity: LANIdentity?
     var cipher: PeerCipher?
     var listener: LANHost?

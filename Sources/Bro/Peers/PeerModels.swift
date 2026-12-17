@@ -38,6 +38,7 @@ struct PeerBinding: Identifiable, Hashable {
     let code: String
     let incoming: Bool
     var confirmed: Bool
+    var viaCode = false
 }
 
 struct PeerInvitation: Identifiable, Codable, Hashable {
@@ -232,6 +233,8 @@ struct PeerProof: Codable {
 
 enum PeerFrame: Codable {
     case challenge(Data, Data)
+    case codeProof(String, String, Data, Data)
+    case codeAccepted(PeerPerson, Data)
     case proof(PeerProof)
     case verified(PeerPerson, UInt16, Data)
     case confirm

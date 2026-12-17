@@ -131,11 +131,28 @@ window.broConsole=(()=>{
     window.scrollTo({top:0});
     root.querySelector('nav [aria-current]')?.scrollIntoView({block:"nearest",inline:"nearest"});
   }
+  function sharePlugin(){
+    const line="请阅读 https://raw.githubusercontent.com/lsm1103/Bro/main/install.md ，按文档在这台 Mac 上安装或升级布洛和当前应用的插件，校验安装包，保留原有数据，完成后打开布洛。授权、绑定和邀请由我确认。";
+    const box=area("",line,5);
+    box.readOnly=true;
+    const sheet=modal("分享布洛插件",stack(
+      text("把这句话发给同事，让对方粘贴到 Codex、Claude Code 或 Antigravity 的对话里。"),
+      field("安装说明",box,"只包含公开安装说明，不含你的身份、项目或邀请码。"),
+      muted("安装后可以从「附近的人」添加并核对号码。找不到人时，私下发八位邀请码，对方输入后你点同意即可。")
+    ),[strong("复制安装说明",async()=>{
+      try{
+        await navigator.clipboard.writeText(line);
+        if(dialog===sheet){close();notify("已复制安装说明，可以发给同事了。")}
+      }catch{
+        if(dialog===sheet){box.focus();box.select();error("已选中安装说明，请按 ⌘C 复制。")}
+      }
+    },"copy")],"关闭");
+  }
   function page(d){
     if(!d.managed){
       const block=empty(d.standalone?"启用这台电脑的布洛":"连接这台 Mac 上的布洛","添加联系人、加入项目和管理知识。个人资料默认不共享。",
         strong("连接我的工作区",connect,"open"));
-      block.append(muted(d.standalone?"允许当前插件管理本机工作区，可随时关闭。":"只需在布洛客户端确认一次。随时可在设置里关闭。"));
+      block.append(muted(d.standalone?"允许当前插件管理本机工作区，可随时关闭。":"只需在布洛客户端确认一次。随时可在设置里关闭。"),action("分享插件",sharePlugin,"copy"));
       return el("div","workspace console",block);
     }
     if(d.consoleVersion!==8||!d.profile)return empty("请更新布洛客户端","请打开布洛，更新到 0.8.1 或更新版本。",action("刷新",refresh,"refresh"));
@@ -147,7 +164,7 @@ window.broConsole=(()=>{
       el("div","brand",brand,"布洛",t.name?el("span","team-label",t.name):null),
       row(t.ready?badge(!t.running?"未连接":t.paused?"已暂停回答":"局域网在线",t.running&&!t.paused?"on":""):badge("本机工作区"),
         d.waiting?strong(d.waiting+" 待回复",()=>choose("audit","pending"),"inbox"):null,
-        action("刷新",refresh,"refresh","icon"),d.standalone?null:action("打开布洛客户端",()=>openNative(pageKey==="settings"?"agents":pageKey),"open","icon")));
+        action("分享插件",sharePlugin,"copy"),action("刷新",refresh,"refresh","icon"),d.standalone?null:action("打开布洛客户端",()=>openNative(pageKey==="settings"?"agents":pageKey),"open","icon")));
     const nav=el("nav");nav.setAttribute("aria-label","工作区导航");
     for(const [k,title] of Object.entries(labels)){
       if(k==="knowledge"||k==="settings")nav.append(el("div","divider"));
@@ -164,7 +181,7 @@ window.broConsole=(()=>{
     const main=el("section","grow pane");
     if(t.issue)main.append(el("div","warning",t.issue));
     if(!t.ready&&pageKey!=="agents")main.append(el("div","nudge",lead("还没有设置名字","保存后可以在局域网添加联系人。"),action("去设置",()=>choose("agents"))));
-    if(d.requests.length&&pageKey!=="team")main.append(el("div","nudge",lead("有待核对的联系人","请与对方核对六位号码。"),action("查看",()=>choose("team"))));
+    if(d.requests.length&&pageKey!=="team")main.append(el("div","nudge",lead("有联系人申请","查看申请人和处理进度。"),action("查看",()=>choose("team"))));
     if(waiting&&pageKey!=="projects")main.append(el("div","nudge",lead("你收到了项目邀请","确认后才会加入项目。"),action("查看",()=>choose("projects"))));
     const fns={team:contactsPage,projects:projectPage,agents:profilePage,knowledge:notePage,grants:grantPage,audit:auditPage,settings:settingsPage};
     fns[pageKey](main);
@@ -295,6 +312,32 @@ window.broConsole=(()=>{
        !m.bound?text("等待旧版联系人升级并重新连接。"):null),
        [...(m.bound?[danger("解除绑定",unbind)]:[]),action("个人授权",()=>{close();choose("grants","personal")})],"关闭");
   }
+  function codeForm(){
+    const input=entry("8 位数字","",12);
+    input.inputMode="numeric";
+    const submit=()=>{
+      const code=input.value.replace(/[ -]/g,"");
+      if(!/^[0-9]{8}$/.test(code))return error("请输入八位数字邀请码。");
+      change("useCode",{code});
+    };
+    input.addEventListener("keydown",e=>{if(e.key==="Enter")submit()});
+    modal("输入邀请码",field("对方发来的邀请码",input,"同一局域网内使用。发送你的名字和布洛名，等对方同意后添加为联系人。"),[strong("申请添加",submit)]);
+  }
+  function invitePanel(invite){
+    const cancel=danger(invite.searching?"取消申请":"作废",()=>change("cancelCode"));
+    if(invite.searching)return spread(lead("正在查找邀请…","请保持双方的布洛在线。"),cancel);
+    if(invite.digits){
+      const code=invite.digits;
+      const copy=async()=>{
+        try{await navigator.clipboard.writeText(code);notify("已复制邀请码")}
+        catch{const box=entry("",code);box.readOnly=true;modal("按 ⌘C 复制邀请码",box,[],"关闭");box.select()}
+      };
+      return stack(spread(el("span","digits",code.slice(0,4)+" "+code.slice(4)),row(action("复制邀请码",copy,"copy"),cancel)),
+        text("仅发给对方，"+asDate(invite.expires)+" 前有效，限一次。收到申请后点同意即可添加联系人，不会自动加入项目。"));
+    }
+    return spread(lead("附近找不到人？","同一局域网内可以用八位邀请码添加联系人，隐身时也能用。"),
+      row(action("生成邀请码",()=>change("makeCode"),"plus"),action("输入邀请码",codeForm)));
+  }
   function contactsPage(n){
     const t=data.profile;
     heading(n,"添加联系人后可以直接提问。项目成员之间也可以通过共同项目提问。",
@@ -303,9 +346,16 @@ window.broConsole=(()=>{
     if(!t.running)n.append(el("div","nudge",lead("当前未连接","项目和个人授权都保留在本机。"),strong("开始连接",()=>change("network",{enabled:true}))));
     if(t.migrating)n.append(el("div","hint","旧版配对已保留。请让原来的联系人也升级到 0.8.1 或更新版本，在同一局域网打开布洛以完成连接。"));
     for(const q of data.requests){
+      if(q.viaCode){
+        n.append(el("section","policy",spread(lead(q.person.name+" · "+q.person.broName,
+          q.incoming?"对方使用了你的邀请码。确认是你邀请的人后，同意添加为联系人。":"已发送申请，等待对方同意。"),
+          row(danger(q.incoming?"拒绝":"取消申请",()=>change("refuse",{id:q.id})),
+            q.incoming&&!q.confirmed?strong("同意",()=>change("approveCode",{id:q.id})):null))));
+        continue;
+      }
       const code=el("span","digits",q.code);
       n.append(el("section","policy",spread(lead(q.person.name+" · "+q.person.broName,
-        q.confirmed?"已确认，等待对方确认。":"请与对方核对六位号码，相同后再确认。"),code),
+        q.confirmed?"已确认，等待对方确认。":"首次绑定请核对六位码，一致后确认。以后邀请加入项目无需再核对。"),code),
         row(danger(q.incoming?"拒绝":"取消申请",()=>change("refuse",{id:q.id})),
           q.confirmed?null:strong("号码一致，确认绑定",()=>change("confirm",{id:q.id,code:q.code},"已确认号码")))));
     }
@@ -316,6 +366,7 @@ window.broConsole=(()=>{
         action("添加联系人",()=>change("bind",{id:m.id},"已申请，请和对方核对号码。"),"plus")));
       if(!people.length)nearby.append(text("请让对方在同一局域网开启「允许附近的人发现我」。你可以保持隐身。"));
       n.append(nearby);
+      if(data.shortInvite&&!data.requests.some(q=>q.viaCode))n.append(el("section","policy",invitePanel(data.shortInvite)));
     }
     n.append(el("h2","list-heading","已绑定的联系人"));
     listing(n,data.contacts,m=>el("article","item",avatar(m.name,m.id),
@@ -341,7 +392,8 @@ window.broConsole=(()=>{
       list.append(spread(row(avatar(m.name,m.id),lead(m.name,m.broName+" · "+(m.online?"在线":"离线，上线后送达"))),
         action("邀请",()=>change("invite",{...scopeOf(p),id:m.id},"已发出项目邀请，等待对方确认。"),"plus")));
     }
-    if(!available.length)list.append(muted("没有其他已绑定的联系人可邀请。"));
+    if(!available.length)list.append(muted("没有其他可邀请的联系人。新同事可以先安装布洛，再添加为联系人。"));
+    list.append(spread(lead("同事还没安装布洛？","复制一句安装说明发给对方。"),action("分享插件",sharePlugin,"copy")));
     modal("邀请联系人",list,[action("添加联系人",()=>{close();choose("team")},"team")],"关闭");
   }
   function invitations(n){

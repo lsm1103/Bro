@@ -40,6 +40,10 @@ extension BroDirectory {
             let value = try input.flag()
             try edit { $0.paused = value }
             if value { cancelPending() }
+        case "makeCode": try network.makeCode()
+        case "useCode": try network.useCode(input.text("code", max: 12))
+        case "cancelCode": network.cancelCode()
+        case "approveCode": try network.approveCode(id)
         case "bind":
             try network.requestBinding(id)
         case "confirm":
