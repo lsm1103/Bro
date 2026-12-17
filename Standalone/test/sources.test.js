@@ -222,6 +222,14 @@ test("项目概览跨对话与知识摘录，新增消息增量整理，移出�
     );
     append(key, text);
   }
+  const { zstdCompressSync } = await import("node:zlib");
+  if (zstdCompressSync) {
+    fs.writeFileSync(
+      file("b") + ".zst",
+      zstdCompressSync(fs.readFileSync(file("b"))),
+    );
+    fs.unlinkSync(file("b"));
+  }
   const { a, b, p, act, prompts } = await setup(t);
   const spec = { id: (await act("historyList")).projects[0].id };
   const doc = await act("historyImport", spec);
@@ -252,9 +260,17 @@ test("项目概览跨对话与知识摘录，新增消息增量整理，移出�
   });
   const sim = () =>
     act("historySimulate", { member: a.net.me.id, answer: "正在做哪些需求？" });
-  await sim();
+  const first = await sim();
+  assert.ok(first.previous);
   for (const text of ["新书收录完成", "登记功能开发中", "验收推迟两天"])
     assert.ok(prompts.at(-1).includes(text));
+  const next = await act("historySimulate", {
+    member: a.net.me.id,
+    answer: "第一项呢？",
+    previous: first.previous,
+  });
+  assert.match(next.answer, /追问/);
+  assert.equal(b.s.logs.length, 0);
   append("a", "复核明细");
   await syncSource(b, d);
   assert.ok(prompts.at(-1).includes("复核明细"));

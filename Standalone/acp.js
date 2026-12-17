@@ -44,6 +44,7 @@ export async function complete(
   prompt,
   signal,
   cmd = command(dir, provider),
+  timeoutMs = 65000,
 ) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "bro-acp-"));
   const env = Object.fromEntries(
@@ -96,7 +97,7 @@ export async function complete(
   const abort = () => child.kill();
   child.on("error", () => child.stdout.destroy());
   child.stdin.on("error", abort);
-  const timeout = setTimeout(abort, prompt ? 65000 : 15000);
+  const timeout = setTimeout(abort, prompt ? timeoutMs : 15000);
   signal?.addEventListener("abort", abort);
   const write = (obj) =>
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\n");
@@ -112,7 +113,7 @@ export async function complete(
         fs: { readTextFile: false, writeTextFile: false },
         terminal: false,
       },
-      clientInfo: { name: "bro", version: "0.8.8" },
+      clientInfo: { name: "bro", version: "0.8.9" },
     });
     for await (const line of createInterface({ input: child.stdout })) {
       check(line.length <= 256000);

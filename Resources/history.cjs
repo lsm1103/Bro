@@ -79,7 +79,13 @@ function catalog() {
         id: r.id,
         title: clean(r.title).slice(0, 100) || "未命名对话",
         project: p?.name || "",
-        file: r.rollout_path,
+        file:
+          typeof r.rollout_path === "string" &&
+          r.rollout_path.endsWith(".jsonl") &&
+          !fs.existsSync(r.rollout_path) &&
+          fs.existsSync(r.rollout_path + ".zst")
+            ? r.rollout_path + ".zst"
+            : r.rollout_path,
       };
       if (!safe(t.title)) t.title = "已隐藏敏感标题";
       p?.threads.push(t);
@@ -95,11 +101,39 @@ function openThread(t) {
   const file = fs.realpathSync(t.file);
   if (
     !file.startsWith(root + path.sep) ||
-    !file.endsWith(t.id + ".jsonl") ||
+    !file.endsWith(
+      t.id + (t.file.endsWith(".zst") ? ".jsonl.zst" : ".jsonl"),
+    ) ||
     !fs.statSync(file).isFile()
   )
     fail("对话文件不可用。");
   return fs.openSync(file, "r");
+}
+// 行号、字节位置及摘要始终对应解压后的内容。只在本次子进程内缓存最近一条。
+let cached;
+function expanded(t, fd) {
+  if (!t.file.endsWith(".zst")) return null;
+  if (cached?.file !== t.file) {
+    const z = require("node:zlib");
+    if (!z.zstdDecompressSync)
+      fail("读取压缩对话需要 Node.js 22.15 或更高版本。");
+    if (fs.fstatSync(fd).size > 96 * 1024 * 1024) fail("压缩对话过大");
+    cached = null;
+    cached = {
+      file: t.file,
+      data: z.zstdDecompressSync(fs.readFileSync(fd), {
+        maxOutputLength: 256 * 1024 * 1024,
+      }),
+    };
+  }
+  return cached.data;
+}
+function readRow(t, fd, r) {
+  const data = expanded(t, fd);
+  if (data) return data.subarray(r.pos, r.pos + r.len);
+  const buf = Buffer.alloc(r.len);
+  fs.readSync(fd, buf, 0, r.len, r.pos);
+  return buf;
 }
 function message(line) {
   let row;
@@ -134,9 +168,15 @@ function message(line) {
     who: m.role === "user" ? "提问" : "答复",
   };
 }
-async function* blocks(fd) {
-  for await (const block of fs.createReadStream(null, { fd, autoClose: false }))
-    yield block;
+async function* blocks(fd, t) {
+  const data = expanded(t, fd);
+  if (data) yield data;
+  else
+    for await (const block of fs.createReadStream(null, {
+      fd,
+      autoClose: false,
+    }))
+      yield block;
   yield Buffer.from("\n");
 }
 async function scan(t) {
@@ -148,7 +188,7 @@ async function scan(t) {
     last = "",
     decision = "";
   try {
-    for await (const block of blocks(fd)) {
+    for await (const block of blocks(fd, t)) {
       const buf = Buffer.concat([tail, block]);
       let start = 0,
         end;
@@ -238,8 +278,7 @@ function search(threads, available, question, quotes) {
       const { t, row } = hit,
         fd = openThread(available.get(t.id));
       try {
-        const buf = Buffer.alloc(row.len);
-        fs.readSync(fd, buf, 0, row.len, row.pos);
+        const buf = readRow(available.get(t.id), fd, row);
         if (hash(buf) !== row.digest) continue;
         const m = message(buf);
         if (!m) continue;
@@ -371,8 +410,7 @@ function sourceRows(t, entry, start = 0) {
   try {
     for (const [i, r] of entry.rows.entries()) {
       if (i < start) continue;
-      const buf = Buffer.alloc(r.len);
-      fs.readSync(fd, buf, 0, r.len, r.pos);
+      const buf = readRow(t, fd, r);
       if (hash(buf) !== r.digest) return [];
       const m = message(buf);
       if (!m) return [];
@@ -477,7 +515,7 @@ async function collect(
     offsets = {},
     overview =
       /哪些|进度|进展|最近|近期|汇总|概况|现状|总结|在做|待办|风险/.test(
-        question,
+        question.split("\n")[0],
       );
   let missing = 0;
   for (const t of prior.threads) {
@@ -517,7 +555,7 @@ async function collect(
   const signature = hash(JSON.stringify(current));
   if (kind === "historyValidate") return { missing, signature };
   const digest = kind === "historyDigest",
-    limit = digest ? 48000 : 16000;
+    limit = digest ? 24000 : 13500;
   const fingerprints = {},
     reset = Object.keys(previous || {}).some(
       (k) => current[k] !== previous[k].mark && offsets[k] === undefined,
@@ -554,22 +592,67 @@ async function collect(
           head +
           "\n" +
           rows.map((r) => r.at + " " + r.text.slice(0, 2800)).join("\n");
-        if (block.length > 12000) omitted++;
+        const quota = Math.min(
+          9000,
+          Math.max(900, Math.floor(limit / Math.max(1, parts.length)) - 8),
+        );
+        if (block.length > quota) omitted++;
         body +=
-          (block.length > 12000
-            ? block.slice(0, 2400) + "\n…\n" + block.slice(-9600)
+          (block.length > quota
+            ? block.slice(0, Math.floor(quota / 5)) +
+              "\n…\n" +
+              block.slice(-Math.floor(quota * 0.8))
             : block) + "\n";
       } else {
-        const ranked = extract(rows, question);
+        // 当前问题决定排序，前一轮仅辅助解析指代。优先提供含定位和验证结果的答复。
+        const [focus, context = ""] = question.split("\n");
+        const cause = /为什么|原因|怎么解决|如何解决|根因|误[一-鿿]/.test(
+          focus,
+        );
+        const expandedQuery = focus.replace(/误([一-鿿]{2})/g, "误$1 错误$1");
+        const ranked = extract(rows, expandedQuery);
+        const phrases = [...expandedQuery.matchAll(/(?=([一-鿿]{3,4}))/g)].map(
+          (m) => m[1],
+        );
+        const specific = [...focus.matchAll(/误([一-鿿]{2})/g)].flatMap((m) => [
+          m[0],
+          "错误" + m[1],
+        ]);
+        const hints = [...terms(context)];
+        for (const r of ranked) {
+          const related = r.score;
+          r.score =
+            (specific.some((k) => r.text.includes(k)) ? 120 : 0) +
+            10 * phrases.filter((k) => r.text.includes(k)).length +
+            related * 5 +
+            Math.min(4, hints.filter((k) => r.text.includes(k)).length);
+          if (cause && related && r.at.includes("答复")) {
+            if (/定位|根因|原因|错误|导致/.test(r.text)) r.score += 12;
+            if (/回归|验证|复现|修正|修复/.test(r.text)) r.score += 9;
+          }
+        }
+        ranked.sort((a, b) => b.score - a.score || b.i - a.i);
         const picks = overview
           ? [...rows.slice(-2).reverse(), ...ranked.slice(0, 2)]
           : ranked.slice(0, 5);
-        for (const r of picks)
+        for (const r of picks) {
+          const words = [...terms(focus)].filter((k) =>
+            r.text.toLowerCase().includes(k),
+          );
+          const at = Math.max(
+            0,
+            r.text
+              .toLowerCase()
+              .indexOf(
+                specific.find((k) => r.text.includes(k)) || words[0] || "",
+              ) - 350,
+          );
           snippets.push({
-            score: score + (r.score || 0),
+            score: Math.min(score, 5) + (r.score || 0) + 4 * words.length,
             id: t.id,
-            text: head + r.at + " " + r.text.slice(0, 2300),
+            text: head + r.at + " " + r.text.slice(at, at + 2300),
           });
+        }
       }
     } catch {
       missing++;
@@ -580,7 +663,9 @@ async function collect(
       ids = new Set();
     const sorted = snippets.sort((a, b) => b.score - a.score);
     for (const r of [
-      ...sorted.filter((r) => !ids.has(r.id) && ids.add(r.id)),
+      ...(overview ? sorted : []).filter(
+        (r) => !ids.has(r.id) && ids.add(r.id),
+      ),
       ...sorted,
     ]) {
       if (body.length >= limit) break;

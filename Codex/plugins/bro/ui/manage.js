@@ -641,13 +641,18 @@ window.broConsole=(()=>{
   function simulate(p){
     const person=select(p.members.filter(m=>!m.mine).map(m=>[m.id,m.name]));
     const q=area("请输入同事可能会问的问题","项目目前有哪些需求？各自进展如何？",3),result=stack();
+    let previous="";
+    person.onchange=()=>{previous="";result.replaceChildren()};
     modal("模拟同事提问",stack(muted("按成员的实际权限在本机模拟，不向同事发送消息。会调用当前模型。"),
       field("以谁的权限提问",person),field("问题",q),result),[strong("开始模拟",async()=>{
-        result.replaceChildren(muted("正在核对权限、资料和回答依据…"));
+        const pending=muted("正在核对权限、资料和回答依据…");
+        result.append(pending);person.disabled=true;q.disabled=true;
         try{
-          const r=await historyRequest("historySimulate",{...scopeOf(p),member:person.value,answer:q.value});
-          result.replaceChildren(...r.trace.map(muted),info("预期答复",r.answer));
-        }catch(e){result.replaceChildren(text(e.message))}
+          const r=await historyRequest("historySimulate",{...scopeOf(p),member:person.value,answer:q.value,previous});
+          previous=r.previous||"";
+          pending.replaceWith(info("模拟问题",q.value),...r.trace.map(muted),info("预期答复",r.answer));
+          q.value="";q.placeholder="继续追问，关闭弹窗可重新开始";
+        }catch(e){previous="";pending.replaceWith(text(e.message))}finally{person.disabled=false;q.disabled=false;q.focus()}
       })],"关闭");
   }
   function projectDetail(n,p){
