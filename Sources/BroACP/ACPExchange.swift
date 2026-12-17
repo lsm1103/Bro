@@ -48,7 +48,7 @@ struct ACPExchange {
     func initialize() throws -> Data {
         try request("initialize", params: [
             "protocolVersion": 1,
-            "clientInfo": ["name": "bro", "title": "布洛", "version": "0.8.3"],
+            "clientInfo": ["name": "bro", "title": "布洛", "version": "0.8.4"],
             "clientCapabilities": [
                 "fs": ["readTextFile": false, "writeTextFile": false],
                 "terminal": false

@@ -264,6 +264,26 @@ def fallback(view, payload):
     return panel.serve(view, shell, read)
 
 
+def await_direct(data, scope_id, pending, budget=50):
+    # 仅查询原会话的原轮次。即使读取中断，也不能重新发送已受理的问题。
+    refs = {k: data.get(k) for k in ("workspace", "session", "turn")}
+    if not all(refs.values()):
+        return data
+    deadline = time.monotonic() + budget
+    while data.get("pending") and data.get("delivery") != "review":
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(min(1, max(0, deadline - time.monotonic())))
+        try:
+            result = bridge(dict(refs, action="session", scope=scope_id), pending)
+        except Problem:
+            break
+        if any(result.get(k) != v for k, v in refs.items()):
+            break
+        data = result
+    return data
+
+
 def invoke(params, pending=None):
     name, args = params.get("name"), params.get("arguments", {})
     if name not in SCHEMAS:
@@ -301,6 +321,8 @@ def invoke(params, pending=None):
     private = name in ("bro_workspace", "bro_thread", "bro_ui")
     try:
         data = bridge(payload, pending)
+        if payload.get("background") and data.get("pending"):
+            data = await_direct(data, payload["scope"], pending)
         if private and command == "workspace" and data.get("managed") is True:
             data = bridge({"action":"control", "control":{"op":"state","fields":{}}}, pending)
     except Problem as e:

@@ -78,7 +78,7 @@ def check(root):
                         questions=[{"id": peers[0]["id"], "question": question}])
             result = ask("bro_ask", args)
             if key == "one":
-                assert result["pending"] and result["delivery"] == "pending" and not result["replies"]
+                assert not result.get("pending") and result["replies"]
             for _ in range(100):
                 if not result.get("pending"):
                     return result

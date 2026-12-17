@@ -79,6 +79,7 @@ export async function invoke(service, { host, scope, name, args }) {
     scope,
     ["bro_session", "bro_ui"].includes(name) ? "thread" : name.slice(4),
     args,
+    name === "bro_ask" ? 50000 : 0,
   );
 }
 export function serve(host, call) {

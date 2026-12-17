@@ -201,3 +201,52 @@ test("隐身联系人八位码只需邀请人批准，拒绝、撤销和错误�
   await wait(() => a.net.ready(b.net.me.id) && b.net.ready(a.net.me.id));
   assert.equal(a.net.s.projects.length, 0);
 });
+
+test("同会话直问按轮次取回，超时与人工确认继续原任务，不重发", async (t) => {
+  const a = await setup(t, "甲"),
+    b = await setup(t, "乙");
+  await bind(a.net, b.net);
+  const role = a.directory().roles[0];
+  let calls = 0,
+    finish;
+  a.net.ask = async (_, __, question, ___, review) => {
+    calls++;
+    if (question === "确认") review();
+    if (question === "慢" || question === "确认")
+      await new Promise((resolve) => {
+        finish = resolve;
+      });
+    return { status: "answered", text: question + "的回复" };
+  };
+  const ask = (question, ms = 1000) =>
+    a.chat(
+      "codex",
+      "甲会话",
+      "ask",
+      {
+        mode: "direct",
+        requestId: question,
+        questions: [{ id: role.id, question }],
+      },
+      ms,
+    );
+  const read = ({ session, turn }) =>
+    a.chat("codex", "甲会话", "thread", { session, turn });
+  const first = await ask("介绍"),
+    second = await ask("职业");
+  assert.equal(first.pending, false);
+  assert.equal(first.session, second.session);
+  assert.notEqual(first.turn, second.turn);
+  assert.equal(second.replies[0].text, "职业的回复");
+  assert.equal((await read(first)).replies[0].text, "介绍的回复");
+  for (const q of ["慢", "确认"]) {
+    const ticket = await ask(q, q === "慢" ? 5 : 1000);
+    assert.ok(ticket.pending);
+    assert.equal(ticket.delivery, q === "慢" ? "pending" : "review");
+    finish();
+    await wait(() => !a.s.sessions[0].turns.at(-1).pending);
+    assert.equal((await read(ticket)).replies[0].text, q + "的回复");
+    assert.equal((await ask(q)).turn, ticket.turn);
+  }
+  assert.equal(calls, 4);
+});

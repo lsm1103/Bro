@@ -21,6 +21,21 @@ SPEC.loader.exec_module(bro)
 
 
 class ProtocolTest(unittest.TestCase):
+    def test_direct_reply_stays_in_original_turn(self):
+        ticket = dict(workspace="personal", session="s", turn="t", pending=True, replies=[])
+        final = dict(ticket, pending=False, replies=[{"text":"已答复"}])
+        with patch.object(bro.time, "sleep"), patch.object(bro, "bridge", side_effect=[ticket, final]) as query:
+            self.assertEqual(bro.await_direct(ticket, "scope", None), final)
+            self.assertEqual(query.call_count, 2)
+            for call in query.call_args_list:
+                self.assertEqual(call.args[0], dict(action="session", scope="scope", workspace="personal", session="s", turn="t"))
+        with patch.object(bro.time, "sleep"), patch.object(bro, "bridge", return_value=dict(final, turn="other")) as query:
+            self.assertEqual(bro.await_direct(ticket, "scope", None, 0), ticket)
+            self.assertEqual(bro.await_direct(dict(ticket, delivery="review"), "scope", None)["delivery"], "review")
+            query.assert_not_called()
+            self.assertEqual(bro.await_direct(ticket, "scope", None), ticket)
+            query.assert_called_once()
+
     def test_real_stdio(self):
         with subprocess.Popen([sys.executable, "-I", "-B", "-u", str(PLUGIN / "server.py")],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:

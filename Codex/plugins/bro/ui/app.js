@@ -130,7 +130,7 @@ function missing(t){
   if(t.delivery){
     const state=el("div","pending",el("strong","",t.recipient),el("p","",t.message));
     state.setAttribute("role","status");
-    if(t.pending)state.append(el("span","small","可以继续工作，收到答复后会在这里更新。"));
+    if(t.pending)state.append(el("span","small","可继续工作。卡片会查询答复，也可在原对话里说「查刚才的布洛答复」。"));
     return state;
   }
   if(t.missing?.length)return el("p","pending",t.missing.join("、")+" 尚未回复");
@@ -179,7 +179,7 @@ async function expandAnswer(d){
 }
 function answer(d){
   const body=el("section","answer",...d.replies.map(r=>speaker(r,true,d)),missing(d));
-  if(d.delivery)body.prepend(el("p","question",d.question));
+  if(d.delivery||d.mode==="direct"&&d.question)body.prepend(el("p","question",d.question));
   if(d.pending)body.append(btn("查询进度","refresh","ghost",()=>pollAnswer(true)));
   body.append(el("footer","bottom",el("span","small",modes[d.mode]+" · "+(d.project||"联系人直问")),
      btn("查看本次协作","tray","",()=>expandAnswer(d))));
@@ -237,7 +237,8 @@ async function pollAnswer(manual){
     if(next?.session!==session||next.turn!==turn||next.workspace!==workspace||!Array.isArray(next.replies)){
       throw new Error("无法核对这条提问，请到布洛查看记录。");
     }
-    if(stable(next)!==stable(current)||manual)draw(next);
+    if(stable(next)!==stable(current))draw(next);
+    else if(manual)notify("已查询，仍在等待答复。");
   }catch(e){
     if(data===current){
       const label=root.querySelector(".pending .small");
@@ -245,16 +246,24 @@ async function pollAnswer(manual){
     }
   }finally{polling=false;watchAnswer()}
 }
-document.addEventListener("visibilitychange",()=>{
+function resumeAnswer(){
   if(view==="answer"&&data?.pending&&!document.hidden){waitingSince=Date.now();pollAnswer(false)}
-});
+}
+document.addEventListener("visibilitychange",resumeAnswer);
+window.addEventListener("focus",resumeAnswer);
+window.addEventListener("pageshow",resumeAnswer);
 function draw(next){
   if(!next||typeof next!=="object")return;
   if(next.error){problem(next.error);return}
   if(view==="workspace"&&!Array.isArray(next.roles))return;
   if(view==="answer"&&!Array.isArray(next.replies))return;
   if(view==="thread"&&!Array.isArray(next.turns))return;
-  if(next.pending&&data?.turn!==next.turn)waitingSince=Date.now();
+  if(view==="answer"&&next.pending){
+    const same=data&&["session","turn","workspace"].every(k=>data[k]===next[k]);
+    // 宿主切换焦点或主题可能重放初始回执。不要覆盖已收到的正文或反复推迟轮询。
+    if(same&&(!data.pending||stable(data)===stable(next))&&root.querySelector(".answer"))return;
+    if(!same)waitingSince=Date.now();
+  }
   data=next;
   if(view==="workspace"&&window.broConsole)window.broConsole.before(next);
   root.replaceChildren(view==="answer"?answer(next):view==="thread"?thread(next):workspace(next));

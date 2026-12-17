@@ -81,7 +81,7 @@ export class Service extends Workspace {
       })),
     };
   }
-  async chat(host, scope, op, args) {
+  async chat(host, scope, op, args, waitMs = 0) {
     const {
         workspace = "personal",
         session,
@@ -216,6 +216,7 @@ export class Service extends Workspace {
     if (!s.sessions.includes(room)) s.sessions.push(room);
     room.turns.push(t);
     this.store.save();
+    let onReview;
     const run = async () => {
       const results = await Promise.all(
         questions.map(async (q, i) => {
@@ -256,6 +257,7 @@ export class Service extends Workspace {
               () => {
                 t.delivery = "review";
                 t.message = "等待本人确认";
+                onReview?.();
               },
             );
             check(s.managed[host] && r.status === "answered");
@@ -284,13 +286,28 @@ export class Service extends Workspace {
       }
       this.store.save();
     };
-    if (!isDemo && host === "codex" && mode === "direct")
-      run().catch(() => {
+    if (!isDemo && host === "codex" && mode === "direct") {
+      // 同一请求只发送一次。人工确认或等待到期后，原任务继续在后台运行。
+      const task = run().catch(() => {
         t.pending = false;
         t.delivery = "ended";
         t.message = "保存答复失败";
       });
-    else await run();
+      if (waitMs > 0) {
+        let timer;
+        const release = new Promise((resolve) => {
+          onReview = resolve;
+          timer = setTimeout(resolve, waitMs);
+        });
+        try {
+          await Promise.race([task, release]);
+        } finally {
+          clearTimeout(timer);
+          onReview = undefined;
+        }
+        check(s.managed[host], "布洛连接已关闭");
+      }
+    } else await run();
     return { ...base, ...view(t) };
   }
   async receive(q, review, signal) {

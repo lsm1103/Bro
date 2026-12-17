@@ -1,4 +1,4 @@
-# 布洛 0.8.3
+# 布洛 0.8.4
 
 Mac 客户端和 Codex 管理页可点「分享插件」复制安装说明。Windows、macOS 和 Linux 用户在附近找不到人时，可用[八位邀请码](Docs/八位邀请码.md)添加联系人。两端都需要安装支持短码的插件。
 
@@ -8,7 +8,7 @@ Mac 客户端和 Codex 管理页可点「分享插件」复制安装说明。Win
 
 当前对话里的 AI 负责主持。它可以自己解答、直接找一位同事，或邀请几位项目成员讨论。下一次追问仍由当前 AI 判断需不需要咨询。布洛只接收明确发出的子问题、对应答复和提交给它的结论。原始宿主会话留在原处。
 
-[安装或升级](install.md) · [下载 0.8.3 内测包](https://github.com/lsm1103/Bro/releases/download/v0.8.3/Bro-0.8.3-macOS-arm64.zip) · [两台 Mac 快速上手](Docs/两台Mac快速上手.md) · [自动更新](Docs/版本发布与自动更新.md)
+[安装或升级](install.md) · [下载 0.8.4 内测包](https://github.com/lsm1103/Bro/releases/download/v0.8.4/Bro-0.8.4-macOS-arm64.zip) · [两台 Mac 快速上手](Docs/两台Mac快速上手.md) · [自动更新](Docs/版本发布与自动更新.md)
 
 ## 给同事发一句话
 
@@ -16,7 +16,7 @@ Mac 客户端和 Codex 管理页可点「分享插件」复制安装说明。Win
 
 **Windows、Linux · 只装独立插件**
 
-需要宿主能调用 Node.js 22 或更新版本。直接下载约 1.38 MB 的 [JS 成品](Standalone/dist/bro.cjs)，复用本机 Codex，无需 Python 或 Mac 客户端。首次使用从左栏「布洛」连接工作区。独立版保留单独的数据和设备身份，能与 0.8.3 的 Mac 用户互问。[技术方案与验证](Standalone/README.md)
+需要宿主能调用 Node.js 22 或更新版本。直接下载约 1.38 MB 的 [JS 成品](Standalone/dist/bro.cjs)，复用本机 Codex，无需 Python 或 Mac 客户端。首次使用从左栏「布洛」连接工作区。独立版保留单独的数据和设备身份，能与 0.8.4 的 Mac 用户互问。[技术方案与验证](Standalone/README.md)
 
 **macOS · 同时安装布洛 App 和配套插件**
 
@@ -85,6 +85,6 @@ bash Scripts/build-app.sh release
 bash Scripts/package-team.sh
 ```
 
-生成的应用是 `Build/布洛.app`，包含应用和三个宿主插件的安装包是 `Build/Bro-0.8.3-macOS-arm64.zip`。也可打开 `Bro.xcodeproj`。若要实际测试 Bonjour，请先确认网络环境允许短暂发布虚构的测试身份，再运行 `BRO_TEST_BONJOUR=1 swift test -j 3`。其余通信测试使用本机回环和临时库。
+生成的应用是 `Build/布洛.app`，包含应用和三个宿主插件的安装包是 `Build/Bro-0.8.4-macOS-arm64.zip`。也可打开 `Bro.xcodeproj`。若要实际测试 Bonjour，请先确认网络环境允许短暂发布虚构的测试身份，再运行 `BRO_TEST_BONJOUR=1 swift test -j 3`。其余通信测试使用本机回环和临时库。
 
 [0.8 验证说明](Docs/0.8-验证.md) · [模型连接](Docs/ACP.md) · [本机数据与备份](Docs/存储.md) · [发布与回退](Docs/版本发布与自动更新.md)
