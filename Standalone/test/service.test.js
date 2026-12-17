@@ -411,3 +411,60 @@ test("联系人可问范围按绑定过滤，仅列类别，语义询问不触�
   assert.equal(calls, 1);
   assert.equal(b.waiting.size, 0);
 });
+
+test("删除本机项目保留知识，拒绝未确认和同名重建前的旧请求", async (t) => {
+  const a = await setup(t, "甲"),
+    project = "误建";
+  await a.edit("project", { project });
+  const {
+    projects: [p],
+    knowledge: [note],
+  } = await a.edit("saveNote", { project, title: "保留", body: "文档正文" });
+  const req = { project, version: p.deleteVersion };
+  await assert.rejects(a.edit("deleteProject", req));
+  req.confirmed = "true";
+  const page = await a.edit("deleteProject", req);
+  assert.equal(page.projects.length, 0);
+  assert.equal(page.knowledge[0].project, "");
+  assert.equal(a.store.body(note), "文档正文");
+  await a.edit("project", { project });
+  await assert.rejects(a.edit("deleteProject", req));
+  assert.deepEqual(a.s.local, [project]);
+});
+test("只有创建者可以删除协作项目，撤销共享和待处理邀请，保留联系人", async (t) => {
+  const a = await setup(t, "甲"),
+    b = await setup(t, "乙"),
+    c = await setup(t, "丙");
+  await bind(a.net, b.net);
+  await bind(a.net, c.net);
+  const p = a.net.create("协作"),
+    project = p.name;
+  const old = a.state("codex").projects[0].deleteVersion;
+  await invite(a.net, b.net, p);
+  const del = (s, version) =>
+    s.edit("deleteProject", { project, confirmed: "true", version });
+  await assert.rejects(del(b, old));
+  await assert.rejects(del(a, old));
+  a.net.invite(p.id, c.net.me.id);
+  await wait(() => c.net.s.invites.length);
+  const {
+    knowledge: [doc],
+  } = await a.edit("saveNote", { project, title: "资料", body: "测试文档" });
+  const {
+    projects: [view],
+  } = await a.edit("share", {
+    project,
+    revision: p.revision,
+    id: doc.id,
+    version: doc.version,
+    member: "all",
+    excerpt: "测试文档",
+  });
+  const page = await del(a, view.deleteVersion);
+  assert.equal(page.projects.length, 0);
+  assert.equal(page.grants[0].active, false);
+  assert.equal(page.invitations.length, 0);
+  await wait(() => !b.net.project(p.id) && !c.net.s.invites.length);
+  assert.ok(a.net.ready(b.net.me.id));
+  assert.ok(b.s.local.includes(project));
+});

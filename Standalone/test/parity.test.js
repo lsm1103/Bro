@@ -66,3 +66,38 @@ test("管理页面的操作在插件契约和后台都有处理入口", () => {
   ])
     assert.ok(ui.includes(label));
 });
+
+import { reviewTarget, focusReview } from "../notifications.js";
+import { matchMemory } from "../history.js";
+test("Codex 通知只打开布洛入口，目标咨询仅在本机传递，过期不再跳转", () => {
+  const service = {
+    s: { managed: { codex: true, claude: true } },
+    waiting: new Map([["咨询甲", {}]]),
+  };
+  const url = reviewTarget(service, "codex", "咨询甲", () => assert.fail());
+  assert.equal(
+    url,
+    "codex://mcp-app/bro@bro-local/bro_workspace?review=" +
+      service.reviewFocus.nonce,
+  );
+  assert.notEqual(reviewTarget(service, "codex", "咨询甲"), url);
+  assert.ok(!url.includes("咨询甲"));
+  const state = () => ({ managed: true, audit: [] });
+  assert.equal(focusReview(service, "codex", state()).focus, "咨询甲");
+  assert.equal(focusReview(service, "claude", state()).focus, undefined);
+  assert.equal(
+    reviewTarget(service, "claude", "咨询甲", (p) => p.focus),
+    "咨询甲",
+  );
+  service.waiting.clear();
+  assert.equal(focusReview(service, "codex", state()).focus, undefined);
+  assert.equal(reviewTarget(service, "codex", "咨询甲"), undefined);
+});
+test("已有项目按上下文优先匹配，多个项目不猜测", () => {
+  const d = { project: "新版" },
+    s = { local: ["新版", "旧版"], memories: { a: d } };
+  assert.equal(matchMemory(s, "新版", "旧版"), d);
+  assert.equal(matchMemory(s, "旧版", "新版"), undefined);
+  assert.equal(matchMemory(s, "", "新版与旧版"), undefined);
+  assert.equal(matchMemory(s, "", "新 版需求"), d);
+});

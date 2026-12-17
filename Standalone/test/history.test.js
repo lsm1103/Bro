@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { temp, bind, invite } from "./helpers.js";
+import { temp, bind, invite, wait } from "./helpers.js";
 import { openService } from "../service.js";
 test("只读 Codex 目录，本机记忆优先，缺失信息回查原文，授权与项目成员及版本绑定", async (t) => {
   // Windows 在 SQLite 文件仍被占用时无法删除目录。先释放资源，再执行 temp 的清理。
@@ -75,6 +75,8 @@ test("只读 Codex 目录，本机记忆优先，缺失信息回查原文，授�
     "codex",
     true,
     async (_, prompt) => {
+      if (prompt.includes("只判断问题"))
+        return JSON.stringify({ scope: "folder", fields: [], project: 0 });
       prompts.push(prompt);
       const found = prompt.includes("紫藤九号");
       return JSON.stringify({
@@ -118,6 +120,30 @@ test("只读 Codex 目录，本机记忆优先，缺失信息回查原文，授�
   );
   assert.ok(!JSON.stringify(b.state("codex")).includes("插图已完成"));
   await bind(a.net, b.net);
+  const oneTime = a.net.ask(b.net.me.id, null, "新书的印刷厂识别码是什么？");
+  await wait(() => b.waiting.size);
+  const log = b.detail({ id: b.s.logs[0].id, kind: "in" });
+  assert.equal(log.suggestedMemory.id, id);
+  assert.equal(prompts.length, 0);
+  const preview = await request("historyPreview", {
+    id,
+    version: doc.version,
+    answer: log.question,
+  });
+  assert.ok(preview.body.length);
+  assert.equal(prompts.length, 0);
+  await assert.rejects(
+    edit(b, "reply", {
+      id: log.id,
+      kind: "folder",
+      groupID: id,
+      version: "旧版",
+      body: preview.body,
+    }),
+  );
+  await edit(b, "reject", { id: log.id });
+  assert.match((await oneTime).text, /暂时没有/);
+  assert.equal(prompts.length, 0);
   const p = b.net.create("新书");
   await invite(b.net, a.net, p);
   await request("historyAuto", {
@@ -132,6 +158,19 @@ test("只读 Codex 目录，本机记忆优先，缺失信息回查原文，授�
   assert.ok(!prompts[0].includes("紫藤九号"));
   assert.ok(prompts[1].includes("紫藤九号"));
   assert.ok(!prompts.join("").includes("不可分享"));
+  await request("historyPreview", {
+    id,
+    version: doc.version,
+    answer: "印刷厂",
+  });
+  assert.equal((await request("historySaved")).projects[0].enabled, true);
+  const routed = await a.net.ask(
+    b.net.me.id,
+    null,
+    "新书的印刷厂识别码是什么？",
+  );
+  assert.equal(routed.text, "编号是紫藤九号");
+  assert.equal(b.waiting.size, 0);
   db.exec("update threads set project_id='other' where id='thread1'");
   assert.equal(
     (await request("historyQuote", { id, answer: "识别码" })).body,
@@ -141,5 +180,15 @@ test("只读 Codex 目录，本机记忆优先，缺失信息回查原文，授�
   assert.equal((await request("historySaved")).projects[0].enabled, false);
   await request("historyForget", spec);
   assert.equal((await request("historySaved")).projects.length, 0);
+  await request("historyImport", spec);
+  const project = b.state("codex").projects[0];
+  assert.equal(project.hasMemory, true);
+  await edit(b, "deleteProject", {
+    project: project.name,
+    version: project.deleteVersion,
+    confirmed: "true",
+  });
+  assert.equal((await request("historySaved")).projects.length, 0);
+  assert.ok(!fs.existsSync(path.join(base, "b", "CodexMemory", id + ".json")));
   assert.ok(fs.existsSync(path.join(sessions, "rollout-thread1.jsonl")));
 });

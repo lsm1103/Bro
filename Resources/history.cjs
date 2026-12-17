@@ -341,7 +341,7 @@ async function run({ dir, kind, id, project, question = "", version }) {
     const tmp = file(id) + "." + crypto.randomUUID();
     fs.writeFileSync(tmp, JSON.stringify(doc), { flag: "wx", mode: 0o600 });
     fs.renameSync(tmp, file(id));
-  } else if (["historyFind", "historyQuote"].includes(kind)) doc = read(id);
+  } else if (["historyFind", "historyQuote", "historyPreview"].includes(kind)) doc = read(id);
   else fail("操作不可用。");
   if (version && doc.version !== version) fail("记忆已更新，请重新授权。");
   return {
@@ -350,7 +350,9 @@ async function run({ dir, kind, id, project, question = "", version }) {
     project: doc.project,
     count: doc.threads.length,
     skipped: doc.skipped,
-    body: search(doc.threads, members, question, kind === "historyQuote"),
+    body: kind==="historyPreview"
+      ? search(doc.threads,members,question,false) || search(doc.threads,members,question,true)
+      : search(doc.threads, members, question, kind === "historyQuote"),
   };
 }
 let data = "";

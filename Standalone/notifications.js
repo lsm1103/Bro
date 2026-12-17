@@ -1,5 +1,29 @@
 import { execFile } from "node:child_process";
-// 通知进程只显示固定文案。用户点击后才在后台生成短期管理链接。
+// 随机标识让宿主在同一页面再次收到点击时也刷新。问题、提问者和授权上下文只留在本机。
+export const codexWorkspace = "codex://mcp-app/bro@bro-local/bro_workspace";
+export function reviewTarget(service, host, id, localPage) {
+  const managed = service.s.managed;
+  if (!service.waiting.has(id)) return;
+  if (managed.codex && (host === "codex" || !managed[host])) {
+    service.reviewFocus = { id, nonce: crypto.randomUUID() };
+    return codexWorkspace + "?review=" + service.reviewFocus.nonce;
+  }
+  const selected = managed[host]
+    ? host
+    : Object.keys(managed).find((h) => managed[h]);
+  if (selected) return localPage({ host: selected, focus: id }, "workspace");
+}
+export function focusReview(service, host, result) {
+  const focus = service.reviewFocus;
+  if (host === "codex" && focus && result?.managed && result.audit) {
+    if (service.waiting.has(focus.id)) {
+      result.focus = focus.id;
+      result.focusNonce = focus.nonce;
+    } else delete service.reviewFocus;
+  }
+  return result;
+}
+
 export function notifyReview(open) {
   const title = "布洛有一条待确认的咨询",
     body = "点击查看问题，选择资料或回复。";

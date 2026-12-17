@@ -56,6 +56,28 @@ export class Store {
       if (!this.s.local.includes(label(p))) this.s.local.push(label(p));
     atomic(this.file, JSON.stringify(this.s));
   }
+  removeProjectData(name, pid) {
+    const s = this.s;
+    const memory = Object.values(s.memories || {}).find(
+      (d) => d.project === name,
+    );
+    if (memory) {
+      check(/^p[0-9a-f]{64}$/.test(memory.id), "项目记忆标识无效");
+      const root = path.join(this.dir, "CodexMemory");
+      if (fs.existsSync(root)) {
+        check(fs.lstatSync(root).isDirectory(), "请检查本机项目记忆目录");
+        fs.rmSync(path.join(root, memory.id + ".json"), { force: true });
+      }
+      delete s.memories[memory.id];
+    }
+    for (const note of s.notes) if (note.project === name) note.project = "";
+    if (pid) {
+      for (const share of s.shares) if (share.pid === pid) share.revoked = true;
+      delete s.auto[pid];
+      delete s.policies[pid];
+    }
+    s.local = s.local.filter((n) => n !== name);
+  }
   fileOf(key) {
     check(uuid(key));
     return path.join(this.docs, key + ".md");

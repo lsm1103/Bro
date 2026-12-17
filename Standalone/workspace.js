@@ -1,6 +1,6 @@
-import { manageHistory } from "./history.js";
+import { manageHistory, matchMemory } from "./history.js";
 import { line, person } from "./ledger.js";
-import { id, check, uuid } from "./identity.js";
+import { id, check, uuid, pin } from "./identity.js";
 import { now, label } from "./store.js";
 import { adapters } from "./acp.js";
 export const fields = {
@@ -30,6 +30,34 @@ export class Workspace {
   }
   group(name) {
     return this.net.s.projects.find((p) => label(p) === name);
+  }
+  // 本机项目只有名称，删除后重建同名项目也不能复用原确认。
+  deletionKeys = new Map();
+  deletionInfo(name, p) {
+    if (p && p.ownerID !== this.net.me.id) return {};
+    if (!this.deletionKeys.has(name)) this.deletionKeys.set(name, id());
+    const memory = Object.values(this.s.memories || {}).find(
+      (d) => d.project === name,
+    );
+    const notes = this.s.notes
+      .filter((d) => d.project === name)
+      .map((d) => d.id);
+    const invites = p
+      ? this.net.s.invites.filter((i) => i.projectID === p.id).map((i) => i.id)
+      : [];
+    return {
+      hasMemory: !!memory,
+      deleteVersion: pin(
+        JSON.stringify([
+          this.deletionKeys.get(name),
+          p?.id,
+          p?.revision,
+          memory,
+          notes,
+          invites,
+        ]),
+      ),
+    };
   }
   active(g, m) {
     const p = this.net.project(g.pid),
@@ -140,6 +168,7 @@ export class Workspace {
         const p = this.group(name);
         return {
           name,
+          ...this.deletionInfo(name, p),
           id: p?.id || "",
           revision: p?.revision || "",
           mine: !p || p.ownerID === me.id,
@@ -185,6 +214,18 @@ export class Workspace {
     }
     const a = s.logs.find((a) => a.id === f.id && a.direction === f.kind);
     check(a);
+    if (a.pending && a.setup === "folder") {
+      const memory = matchMemory(s, a.project, a.question);
+      if (memory)
+        return {
+          ...a,
+          suggestedMemory: {
+            id: memory.id,
+            version: memory.version,
+            project: memory.project,
+          },
+        };
+    }
     return a;
   }
   async control(host, { op, context, fields: f = {} }) {
@@ -335,6 +376,23 @@ export class Workspace {
         );
         s.local.push(f.project);
         break;
+      case "deleteProject": {
+        const name = f.project;
+        check(
+          f.confirmed === "true" && s.local.includes(name),
+          "请确认要删除的项目",
+        );
+        check(!p || p.ownerID === n.me.id, "只能删除自己创建的项目");
+        check(!this.importing, "正在处理项目记忆，请稍后再试");
+        check(
+          f.version === this.deletionInfo(name, p).deleteVersion,
+          "项目已变化，请刷新后重新确认",
+        );
+        this.store.removeProjectData(name, p?.id);
+        this.deletionKeys.delete(name);
+        if (p) n.remove(p.id, n.me.id);
+        break;
+      }
       case "invite": {
         check(
           person(n.me) &&
@@ -443,6 +501,14 @@ export class Workspace {
           w && w.valid() && (op === "reject" || (value && value.trim())),
           "请求已过期或授权已变化",
         );
+        if (op === "reply" && w.setup === "folder" && f.groupID) {
+          const memory = s.memories?.[f.groupID];
+          check(
+            memory && memory.version === f.version,
+            "记忆已更新或移除，请重新确认",
+          );
+          w.memoryName = memory.project;
+        }
         w.finish(op === "reply" ? value : null);
         break;
       }

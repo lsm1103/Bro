@@ -503,17 +503,30 @@ window.broConsole=(()=>{
         }
         const saved=(await historyRequest("historySaved")).projects.find(d=>d.id===item.id);
         const project=saved?.project||item.name.slice(0,48).trim();
-        const result=await historyRequest("historyImport",{id:item.id,project,confirmed:"true",answer:question.slice(0,2000)});
+        const result=saved
+          ?await historyRequest("historyPreview",{id:saved.id,version:saved.version,answer:question.slice(0,2000)})
+          :await historyRequest("historyImport",{id:item.id,project,confirmed:"true",answer:question.slice(0,2000)});
         const quote=async()=>{
           const exact=await historyRequest("historyQuote",{id:item.id,answer:question.slice(0,2000)});
-          accept(exact.body,project);
+          accept(exact.body,project,result);
         };
-        if(result.body)accept(result.body,project);else await quote();
+        if(result.body)accept(result.body,project,result);else await quote();
         note.textContent="已关联「"+project+"」 · "+result.count+" 条对话。";
         target.append(action("记忆不够？查找对话原话",quote));
       }catch(e){note.textContent=e.message}
     };
-    target.replaceChildren(search,choice,muted(projectMode?"读取该项目全部可用对话，创建或关联同名布洛项目并保存本机记忆。更新会关闭旧授权。":"仅在本机提取相关原话，确认后才交给模型。"),row(action(projectMode?"允许读取并关联项目":"读取所选对话",load)),note);
+    target.replaceChildren(search,choice,muted(projectMode?"已关联的项目直接使用现有记忆。新项目将读取可用对话并保存本机记忆。":"仅在本机提取相关原话，确认后才交给模型。"),row(action(projectMode?"允许读取并关联项目":"读取所选对话",load)),note);
+  }
+  function deleteProjectButton(p,short=false){
+    if(!p.mine||!p.deleteVersion)return null;
+    const summary=[
+      p.shared?"将停止所有成员的协作并撤回待处理的邀请。离线成员重新连接后生效。":"将从本机移除这个项目。",
+      p.notes?p.notes+" 份知识将保留在知识库的「未分组」中。":"",
+      p.hasMemory?"将删除生成的项目记忆和索引，保留 Codex 原始对话。":"",
+      "联系人、历史记录和原始文件会保留。此操作无法撤销。"
+    ].join("");
+    return danger(short?"删除":"删除项目",()=>confirmation("删除项目「"+p.name+"」？",summary,"确认删除",
+      ()=>change("deleteProject",{project:p.name,version:p.deleteVersion,confirmed:true},"已删除项目"),true));
   }
   function projectPage(n){
     const p=current(project);
@@ -527,7 +540,7 @@ window.broConsole=(()=>{
       return el("article","item",el("div","idIcon",icon("projects")),
         el("div","grow",action(p.name,view,null,"nameLink"),text(details.filter(Boolean).join(" · "))),
         row(data.profile.ready&&p.mine&&(p.shared||!p.protected)?action("邀请",()=>inviteForm(p),"plus"):null,
-          action("查看项目",view,"arrow","icon")));
+          deleteProjectButton(p,true),action("查看项目",view,"arrow","icon")));
     },"还没有项目",{emptyAction:action("新建项目",addProject,"plus")});
   }
   function projectDetail(n,p){
@@ -559,12 +572,16 @@ window.broConsole=(()=>{
         action("撤回邀请",()=>change("withdraw",{id:q.id},"已撤回项目邀请"))));
     }
     n.append(list);
+    const controls=row();
     if(p.shared){
       const label=p.mine?"停止项目协作":"退出项目";
       const note=p.mine?"其他成员收到通知后停止协作。只想临时离线时，关闭本机连接即可。本机项目、知识、历史会话和联系人保留。":"你将退出本项目，撤销相关共享。其他成员可以继续协作。本机资料、历史会话和联系人保留。";
-      n.append(el("div","foot",danger(label,()=>confirmation(label+"？",note,label,
-        ()=>change(p.mine?"stopProject":"leaveProject",scopeOf(p),p.mine?"已停止本项目的协作":"已退出项目，其他成员可以继续协作",()=>choose("projects")),true))));
+      controls.append(danger(label,()=>confirmation(label+"？",note,label,
+        ()=>change(p.mine?"stopProject":"leaveProject",scopeOf(p),p.mine?"已停止本项目的协作":"已退出项目，其他成员可以继续协作",()=>choose("projects")),true)));
     }
+    const remove=deleteProjectButton(p);
+    if(remove)controls.append(remove);
+    if(controls.childElementCount)n.append(el("div","foot",controls));
   }
   function notePage(n){
     heading(n,"文档先保存在这台电脑。只有我选中的版本才可用于项目问答。",strong("写知识",()=>noteForm(),"plus"));
@@ -703,11 +720,12 @@ window.broConsole=(()=>{
     if(!document.hidden&&data?.managed&&data.audit)offerSetup(data);
   });
   function offerSetup(d){
-    const direct=d.audit.find(v=>v.pending&&v.id===d.focus&&!shown.has(v.id+":"+v.setup));
+    const direct=d.audit.find(v=>v.pending&&v.id===d.focus&&!shown.has(v.id+":"+v.setup+":"+(d.focusNonce||"")));
     const a=direct||d.audit.find(v=>v.pending&&(v.setup||shown.has(v.id+":folder"))&&!shown.has(v.id+":"+v.setup));
     if(!a||isBusy()||document.hidden)return;
     const key=a.id+":"+a.setup;
     shown.add(key);
+    if(direct)shown.add(key+":"+(d.focusNonce||""));
     openRecord(a,true).catch(e=>{shown.delete(key);notify(e.message)});
   }
   function welcome(){
@@ -765,16 +783,37 @@ window.broConsole=(()=>{
       const picker=el("input","editor");picker.type="file";picker.multiple=true;
       if("webkitdirectory" in picker)picker.webkitdirectory=true;
       const preview=area("选择文件夹后自动提取相关片段，也可以粘贴资料。","",7,12000);
-      let folder="",revision=0,linked="";
+      let folder="",revision=0,linked="",selectedMemory=null;
       const source=stack();
       const files=field("选择文件夹",picker,"在本机筛选文档和代码，最多读取 60 个文件的开头。");
       const switchTo=async mode=>{
         const n=++revision;
-        preview.value=folder=linked="";preview.disabled=send.disabled=false;
+        preview.value=folder=linked="";selectedMemory=null;preview.disabled=send.disabled=false;
+        if(mode==="saved"){
+          const doc=v.suggestedMemory;
+          const status=muted("正在本机查找相关内容…");
+          source.replaceChildren(lead("已关联 · "+doc.project,"仅用于这次回答，不改变项目授权。"),status);
+          preview.disabled=send.disabled=true;
+          try{
+            const result=await historyRequest("historyPreview",{id:doc.id,version:doc.version,answer:v.question.slice(0,2000)});
+            if(revision!==n)return;
+            selectedMemory=doc;linked=doc.project;preview.value=result.body;
+            status.textContent=result.body?"请核对下方摘录，确认后再回答。":"现有记忆中没有匹配内容，可以补充摘录或换一个来源。";
+            source.append(action("查找对话原话",async()=>{
+              try{
+                const exact=await historyRequest("historyQuote",{id:doc.id,version:doc.version,answer:v.question.slice(0,2000)});
+                if(revision!==n)return;
+                if(exact.body)preview.value=exact.body;else status.textContent="没有找到匹配的原话。";
+              }catch(e){if(revision===n)status.textContent=e.message}
+            }));
+          }catch(e){if(revision===n)status.textContent=e.message}
+          finally{if(revision===n)preview.disabled=send.disabled=false}
+          return;
+        }
         if(mode==="folder"){picker.value="";source.replaceChildren(files);return}
         const box=stack();source.replaceChildren(box);
-        try{await historySource(mode==="project",v.question,box,(value,project)=>{
-          if(revision===n){preview.value=value;linked=project;if(!value)error("没有匹配到摘录，请换个来源或手动填写。")}
+        try{await historySource(mode==="project",v.question,box,(value,project,doc)=>{
+          if(revision===n){preview.value=value;linked=project;selectedMemory=doc||null;if(!value)error("没有匹配到摘录，请换个来源或手动填写。")}
         })}catch(e){box.replaceChildren(muted(e.message))}
       };
       source.append(files);
@@ -791,16 +830,17 @@ window.broConsole=(()=>{
         }catch{error("读取失败，请重新选择或粘贴摘录。")}
         finally{if(n===revision)preview.disabled=send.disabled=false}
       };
-      body.append(row(action("文件夹",()=>switchTo("folder")),action("Codex 对话",()=>switchTo("thread")),action("Codex 项目",()=>switchTo("project"))),source,
+      body.append(row(v.suggestedMemory?action("已关联项目",()=>switchTo("saved")):null,action("文件夹",()=>switchTo("folder")),action("Codex 对话",()=>switchTo("thread")),action("Codex 项目",()=>switchTo("project"))),source,
         field("发送给回答模型的摘录",preview,"请检查并删除敏感内容。模型会根据这些片段回答 "+v.person+"，不会授权对方浏览文件夹。"));
       send=strong("用摘录回答",()=>{
         if(!preview.value.trim())return error("请先选择资料或粘贴摘录。");
-        return change("reply",{id:a.id,kind:"folder",body:preview.value},"正在回答原问题",
+        return change("reply",{id:a.id,kind:"folder",body:preview.value,...(selectedMemory?{groupID:selectedMemory.id,version:selectedMemory.version}:{})},"正在回答原问题",
           result=>{if(v.project||!result.contacts.some(m=>m.bound&&m.id===v.requester))return;
             if(!linked)return suggestProject(v,folder);
             const p=current(linked);
             if(p?.mine&&!p.memberIDs.includes(v.requester))confirmation("邀请 "+v.person+" 加入「"+linked+"」？","正在回答原问题。对方接受后才会加入，记忆默认不共享。","邀请",()=>change("invite",{...scopeOf(p),id:v.requester},"已邀请"))});
       });
+      if(v.suggestedMemory)switchTo("saved");
     }else{
       const item=data.personalFields.find(f=>f.id===v.setup);
       if(!item)return;

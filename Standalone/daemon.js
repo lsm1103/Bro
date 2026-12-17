@@ -1,4 +1,4 @@
-import { notifyReview } from "./notifications.js";
+import { notifyReview, reviewTarget, focusReview } from "./notifications.js";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -76,18 +76,17 @@ export async function daemon(host) {
   }
   service.notify = (id) =>
     notifyReview(async () => {
-      const selected = Object.keys(service.s.managed).find(
-        (h) => service.s.managed[h],
-      );
-      if (selected && service.waiting.has(id))
-        await launch(page({ host: selected, focus: id }, "workspace"));
+      const url = reviewTarget(service, host, id, page);
+      if (url) await launch(url);
     });
+  let codexWorkspaceLoads = 0;
   async function run(data) {
     if (data.command === "status")
       return {
         version,
         pid: process.pid,
         busy: active(service),
+        codexWorkspaceLoads,
       };
     if (data.command === "stop") {
       check(!active(service), "仍有咨询进行中");
@@ -114,7 +113,15 @@ export async function daemon(host) {
       await launch(url);
       return { message: "已请求打开布洛" };
     }
-    return invoke(service, data);
+    const result = await invoke(service, data);
+    if (
+      host === "codex" &&
+      result?.managed &&
+      result.audit &&
+      ["bro_workspace", "bro_ui", "bro_inspect"].includes(name)
+    )
+      codexWorkspaceLoads++;
+    return focusReview(service, host, result);
   }
   async function browser(key, { name, arguments: args }) {
     const p = pages.get(key);

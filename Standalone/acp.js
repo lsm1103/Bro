@@ -112,7 +112,7 @@ export async function complete(
         fs: { readTextFile: false, writeTextFile: false },
         terminal: false,
       },
-      clientInfo: { name: "bro", version: "0.8.5" },
+      clientInfo: { name: "bro", version: "0.8.6" },
     });
     for await (const line of createInterface({ input: child.stdout })) {
       check(line.length <= 256000);

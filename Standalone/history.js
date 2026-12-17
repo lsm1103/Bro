@@ -7,7 +7,10 @@ export function history(dir, fields) {
   const source =
     typeof ASSETS !== "undefined"
       ? ASSETS.history
-      : fs.readFileSync(new URL("../Resources/history.cjs", import.meta.url), "utf8");
+      : fs.readFileSync(
+          new URL("../Resources/history.cjs", import.meta.url),
+          "utf8",
+        );
   return new Promise((resolve, reject) => {
     const child = execFile(
       process.execPath,
@@ -29,6 +32,20 @@ export function history(dir, fields) {
   });
 }
 
+export function matchMemory(s, project, question) {
+  const docs = Object.values(s.memories || {});
+  if (project) return docs.find((d) => d.project === project);
+  const normalize = (x) =>
+    x.normalize("NFKC").toLowerCase().replace(/\s+/gu, "");
+  const q = normalize(question);
+  const candidates = s.local.filter((name) => {
+    const key = normalize(name);
+    return key.length >= 2 && q.includes(key);
+  });
+  return candidates.length === 1
+    ? docs.find((d) => d.project === candidates[0])
+    : undefined;
+}
 export async function manageHistory(service, host, f) {
   const { s, store } = service,
     { kind, id, project } = f;
@@ -53,6 +70,7 @@ export async function manageHistory(service, host, f) {
       "historyForget",
       "historyAuto",
       "historyFind",
+      "historyPreview",
       "historyQuote",
     ].includes(kind),
   );
@@ -62,6 +80,17 @@ export async function manageHistory(service, host, f) {
   if (write) check(f.confirmed === "true", "请先确认");
   if (!["historyList", "historyThread", "historyImport"].includes(kind))
     check(doc, "记忆已移除");
+  if (kind === "historyPreview") {
+    check(doc && doc.version === f.version, "项目记忆已变化，请刷新");
+    const result = await history(store.dir, {
+      kind,
+      id,
+      version: doc.version,
+      question: f.answer || "",
+    });
+    check(s.managed[host] && docs[id] === doc, "项目记忆已变化，请刷新");
+    return result;
+  }
   if (kind === "historyAuto") {
     if (f.enabled === "true") {
       check(
@@ -92,6 +121,7 @@ export async function manageHistory(service, host, f) {
       kind,
       id,
       project,
+      version: kind === "historyQuote" ? f.version : undefined,
       question: f.answer || "",
     });
     check(s.managed[host], "工作区已关闭");
