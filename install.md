@@ -1,7 +1,11 @@
-# 安装布洛 0.8.3
+# 安装布洛 0.8.4
 
-<!-- bro-update-v1 version=0.8.3 sha256=f3489fad258003570df9dcf5b9317ec42bf54a49d71dfe5cad9167ced24e5c49 ed25519=F7G/sGDMN2xsuJYfxvHZJzlSTPN1uHNJy+FUoWC9Ras3a3478ixliz1FYeGC2wLtCDVjOhTBdaxHo6x/cRUuAg== -->
-<!-- bro-plugin-v1 version=0.8.3 sha256=4b15f92ab009bcb8bddbef79b58410a212fd54b54f26e76153b6d6d7d92c2ffc ed25519=pSMDvubzOpvVyFzHcb7/o4ecFF9AjONmIfKs6bNixfOYdZAKV0X2kHXKfod8Heswk/Jp6atMmCNOnuFsybDyBQ== -->
+<!-- bro-update-v1 version=0.8.4 sha256=e1f53dd1a37d8701536413a1debe361c6016f6a1b4e2280efab957a6d92b44cf ed25519=088VtxGA4c3uUQir/WXbB2YRCeDuq+h1YwrlMZUUsWzTXU+gl4WLYkp76AC9TNuS/KNtRJBpuGNFS+4T8ustCQ== -->
+<!-- bro-plugin-v1 version=0.8.4 sha256=d8d74b6e28db22460148a85f254c90aefb6ce6adb725bc72444a2cca222f78cd ed25519=f0KjRK6gU+AeYcMSE5SE0lw8luKIZEKVsMsZmNazxor8AxGNj0buQeAcHwwHaCaQkklW+M2BncVSTYpzu+W0Bg== -->
+
+已安装 0.8.3 的同事可直接在布洛的「设置 → 版本更新」点「检查更新」，发现 0.8.4 后点「安装更新」。开启自动更新后也可等空闲时升级。升级后如仍显示旧版，请重开宿主。无需重新绑定联系人或加入项目。
+
+0.8.4 修复了 Codex 直问时读取记录已有答复、对话却仍在等待的问题。普通答复最多等待 50 秒，需人工确认或等待更久时可在原卡片查询进度，无需重发。
 
 把下面这句话发给正在使用的 Codex、Claude Code 或 Antigravity。
 
@@ -26,8 +30,8 @@ bro_host=codex
   node -e "process.exit(Number(process.versions.node.split('.')[0]) >= 22 ? 0 : 1)"
   tmp="$(mktemp -d)"
   trap 'rm -f "$tmp/bro.cjs"; rmdir "$tmp"' EXIT
-  curl --fail --silent --show-error --proto '=https' 'https://raw.githubusercontent.com/lsm1103/Bro/6a0e47f990339fe46e4acc9d938ea9cd63c42984/Standalone/dist/bro.cjs' -o "$tmp/bro.cjs"
-  printf '%s  %s\n' '4b15f92ab009bcb8bddbef79b58410a212fd54b54f26e76153b6d6d7d92c2ffc' "$tmp/bro.cjs" | sha256sum -c -
+  curl --fail --silent --show-error --proto '=https' 'https://raw.githubusercontent.com/lsm1103/Bro/4a79956b54c0ec27b8dd80d04d8c83d35a5a9030/Standalone/dist/bro.cjs' -o "$tmp/bro.cjs"
+  printf '%s  %s\n' 'd8d74b6e28db22460148a85f254c90aefb6ce6adb725bc72444a2cca222f78cd' "$tmp/bro.cjs" | sha256sum -c -
   node "$tmp/bro.cjs" install "$bro_host"
   node "$tmp/bro.cjs" status
 )
@@ -51,8 +55,8 @@ $ErrorActionPreference = 'Stop'
 $nodeExe = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
 & $nodeExe -e "process.exit(Number(process.versions.node.split('.')[0]) >= 22 ? 0 : 1)"
 if ($LASTEXITCODE -ne 0) { throw '需要 Node.js 22 或更新版本。' }
-$uri = 'https://raw.githubusercontent.com/lsm1103/Bro/6a0e47f990339fe46e4acc9d938ea9cd63c42984/Standalone/dist/bro.cjs'
-$sha = '4b15f92ab009bcb8bddbef79b58410a212fd54b54f26e76153b6d6d7d92c2ffc'
+$uri = 'https://raw.githubusercontent.com/lsm1103/Bro/4a79956b54c0ec27b8dd80d04d8c83d35a5a9030/Standalone/dist/bro.cjs'
+$sha = 'd8d74b6e28db22460148a85f254c90aefb6ce6adb725bc72444a2cca222f78cd'
 $file = Join-Path ([IO.Path]::GetTempPath()) ("bro-" + [guid]::NewGuid() + ".cjs")
 try {
     Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $file
@@ -78,13 +82,13 @@ try {
 
 首次安装和升级都要同时安装布洛 App 和当前应用的配套插件。安装完成后打开布洛，检查两者是否都已启用。
 
-[此版本的 Mac 安装说明](https://raw.githubusercontent.com/lsm1103/Bro/v0.8.3/install.md) · [下载内测包](https://github.com/lsm1103/Bro/releases/download/v0.8.3/Bro-0.8.3-macOS-arm64.zip) · [版本说明](https://github.com/lsm1103/Bro/releases/tag/v0.8.3) · [两台 Mac 快速上手](https://github.com/lsm1103/Bro/blob/v0.8.3/Docs/两台Mac快速上手.md)
+[此版本的 Mac 安装说明](https://raw.githubusercontent.com/lsm1103/Bro/v0.8.4/install.md) · [下载内测包](https://github.com/lsm1103/Bro/releases/download/v0.8.4/Bro-0.8.4-macOS-arm64.zip) · [版本说明](https://github.com/lsm1103/Bro/releases/tag/v0.8.4) · [两台 Mac 快速上手](https://github.com/lsm1103/Bro/blob/v0.8.4/Docs/两台Mac快速上手.md)
 
 ## 开始之前
 
-- 布洛 0.8.3 适用于 Apple 芯片的 Mac，要求 macOS 14 或以上、系统 `/usr/bin/python3` 3.9 或以上。用 `uname -m`、`sw_vers -productVersion` 和 `/usr/bin/python3 --version` 检查。缺少系统 Python 时，可请本人安装 Apple 命令行工具。
+- 布洛 0.8.4 适用于 Apple 芯片的 Mac，要求 macOS 14 或以上、系统 `/usr/bin/python3` 3.9 或以上。用 `uname -m`、`sw_vers -productVersion` 和 `/usr/bin/python3 --version` 检查。缺少系统 Python 时，可请本人安装 Apple 命令行工具。
 - 首次安装 Codex 或 Claude Code 的模型适配器需要 Node.js 22 或以上和 npm，建议至少留出 1.5 GB。已安装的适配器优先复用。Antigravity 使用本机 `agy acp`。没有模型时仍可把项目答复设为「我来回复」。
-- 这是临时签名的内测包，未经 Apple 公证。请确认来源符合你的使用要求。若系统阻止安装，可选择[从源码编译](https://github.com/lsm1103/Bro/tree/v0.8.3#编译和验证)。不要移除隔离标记、关闭安全检查或使用管理员权限。
+- 这是临时签名的内测包，未经 Apple 公证。请确认来源符合你的使用要求。若系统阻止安装，可选择[从源码编译](https://github.com/lsm1103/Bro/tree/v0.8.4#编译和验证)。不要移除隔离标记、关闭安全检查或使用管理员权限。
 - 老用户等咨询完成、保存窗口里的编辑，再正常退出布洛。**保留原工作区，不用退出项目、删除旧数据或重新配对。** 点对点项目问答需要问答两端升级。0.7 及更早版本的首次迁移需要与原创建者核对身份。0.8.0 已核验的设备可以继续用，若缺少成员身份，先同步一次新版名单。
 
 ## 给协助安装的 AI
@@ -103,7 +107,7 @@ try {
 
 ### 下载、核验并安装
 
-按上表调整第一行，再运行一次。程序只从本仓库的固定版本下载，核对 SHA-256 后执行[这个版本的安装器](https://github.com/lsm1103/Bro/blob/v0.8.3/Scripts/安装布洛.command)。下载失败、校验不符或系统阻止时请停止。
+按上表调整第一行，再运行一次。程序只从本仓库的固定版本下载，核对 SHA-256 后执行[这个版本的安装器](https://github.com/lsm1103/Bro/blob/v0.8.4/Scripts/安装布洛.command)。下载失败、校验不符或系统阻止时请停止。
 
 ```bash
 host=codex
@@ -112,8 +116,8 @@ import hashlib, pathlib, subprocess, sys, tempfile
 host = sys.argv[1]
 if host not in ("codex", "claude", "antigravity"):
     raise SystemExit("需要选择一个支持的应用。")
-url = "https://github.com/lsm1103/Bro/releases/download/v0.8.3/Bro-0.8.3-macOS-arm64.zip"
-expected = "f3489fad258003570df9dcf5b9317ec42bf54a49d71dfe5cad9167ced24e5c49"
+url = "https://github.com/lsm1103/Bro/releases/download/v0.8.4/Bro-0.8.4-macOS-arm64.zip"
+expected = "e1f53dd1a37d8701536413a1debe361c6016f6a1b4e2280efab957a6d92b44cf"
 with tempfile.TemporaryDirectory(prefix="bro-setup-") as folder:
     work = pathlib.Path(folder)
     archive = work / "Bro.zip"
@@ -123,7 +127,7 @@ with tempfile.TemporaryDirectory(prefix="bro-setup-") as folder:
     if hashlib.sha256(archive.read_bytes()).hexdigest() != expected:
         raise SystemExit("布洛安装包校验失败，已停止。")
     subprocess.run(["/usr/bin/ditto", "-x", "-k", archive, work], check=True)
-    package = work / "布洛-0.8.3-内测"
+    package = work / "布洛-0.8.4-内测"
     subprocess.run(["/bin/bash", "安装布洛.command", "--host", host], cwd=package, check=True)
 PY
 ```
@@ -132,7 +136,7 @@ PY
 
 ### 验证结果
 
-1. 检查布洛已打开且版本为 0.8.3。在 Codex 左栏打开「布洛」，应看到「我的布洛」「联系人」「我的项目」「知识库」「共享授权」「读取记录」和「设置」。若左栏仍显示旧界面，先试新会话，必要时本人方便时重开 Codex。
+1. 检查布洛已打开且版本为 0.8.4。在 Codex 左栏打开「布洛」，应看到「我的布洛」「联系人」「我的项目」「知识库」「共享授权」「读取记录」和「设置」。若左栏仍显示旧界面，先试新会话，必要时本人方便时重开 Codex。
 2. 使用 Claude Code 时在 `claude plugin list --json` 核对 `bro@bro-local` 已启用，可用 `/reload-plugins`。使用 Antigravity 时在 `agy plugin list --json` 核对 `bro` 和 MCP 服务已启用。无需向用户展示其他插件列表。
 3. 用户允许连接后，在新会话用 `bro_status` 确认个人工作区已连接。未设置名字或没有联系人也可以成功连接。只报告实际验证的版本和状态，无需向真实同事发测试问题。
 
@@ -147,4 +151,4 @@ PY
 
 0.8.0 起自动更新默认打开。布洛运行时约每 6 小时检查一次[主分支的安装说明](https://raw.githubusercontent.com/lsm1103/Bro/main/install.md)，只识别签名的版本声明。较新版本通过签名和安装包校验后，在空闲时自动切换客户端及已启用的 Codex 插件。可从「我的布洛」或 Codex 的「设置 → 版本更新」关闭、手动检查。Claude Code、Antigravity 插件需按新版文档单独更新。
 
-[如何使用及恢复](https://github.com/lsm1103/Bro/blob/v0.8.3/Docs/版本发布与自动更新.md) · [模型连接](https://github.com/lsm1103/Bro/blob/v0.8.3/Docs/ACP.md)
+[如何使用及恢复](https://github.com/lsm1103/Bro/blob/v0.8.4/Docs/版本发布与自动更新.md) · [模型连接](https://github.com/lsm1103/Bro/blob/v0.8.4/Docs/ACP.md)
