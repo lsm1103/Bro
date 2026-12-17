@@ -1,0 +1,143 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { temp, bind, invite } from "./helpers.js";
+import { openService } from "../service.js";
+test("只读 Codex 目录，本机记忆优先，缺失信息回查原文，授权与项目成员及版本绑定", async (t) => {
+  const base = temp(t),
+    home = path.join(base, "codex"),
+    sessions = path.join(home, "sessions");
+  fs.mkdirSync(sessions, { recursive: true });
+  const before = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = home;
+  t.after(() => {
+    if (before === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = before;
+  });
+  const db = new DatabaseSync(path.join(home, "state_5.sqlite"));
+  t.after(() => db.close());
+  db.exec(
+    "create table projects(id,name,position);create table project_roots(project_id,path);create table threads(id,title,rollout_path,cwd,project_id,archived,source,updated_at);insert into projects values('book','新书',1),('other','另一个项目',2);insert into project_roots values('book','/book')",
+  );
+  function add(id, pid, lines) {
+    const file = path.join(sessions, "rollout-" + id + ".jsonl");
+    db.prepare("insert into threads values(?,?,?,?,?,0,'vscode',1)").run(
+      id,
+      id,
+      file,
+      "/book",
+      pid,
+    );
+    fs.writeFileSync(
+      file,
+      lines
+        .map(([role, text]) =>
+          JSON.stringify({
+            type: "response_item",
+            payload: {
+              type: "message",
+              role,
+              content: [
+                { type: role === "user" ? "input_text" : "output_text", text },
+              ],
+            },
+          }),
+        )
+        .join("\n"),
+    );
+  }
+  add("thread1", null, [
+    ["user", "新书印刷需求"],
+    ["assistant", "印刷厂识别码为紫藤九号"],
+    ["assistant", "已确认印刷周五完成"],
+    ["developer", "隐藏文本"],
+    ["user", "token=不可分享"],
+  ]);
+  add("thread2", "book", [
+    ["user", "检查插图"],
+    ["assistant", "插图已完成"],
+  ]);
+  add("thread3", "other", [
+    ["user", "不应出现"],
+    ["assistant", "其他项目专属"],
+  ]);
+  const prompts = [];
+  const b = await openService(
+    path.join(base, "b"),
+    "codex",
+    true,
+    async (_, prompt) => {
+      prompts.push(prompt);
+      const found = prompt.includes("紫藤九号");
+      return JSON.stringify({
+        scope: "project",
+        use: [],
+        action: found ? "answer" : "partial",
+        answer: found ? "编号是紫藤九号" : "资料不足",
+      });
+    },
+  );
+  const a = await openService(path.join(base, "a"), "codex", true);
+  t.after(() => {
+    a.net.stop();
+    b.net.stop();
+  });
+  const edit = (s, op, fields = {}) =>
+    s.control("codex", { op, fields, context: s.context });
+  for (const [s, name] of [
+    [a, "甲"],
+    [b, "乙"],
+  ]) {
+    await edit(s, "connect");
+    await edit(s, "profile", {
+      name,
+      broName: name + "的布洛",
+      visible: "true",
+    });
+  }
+  const request = (kind, f = {}) => edit(b, "update", { kind, ...f });
+  const list = await request("historyList");
+  assert.equal(list.projects[0].count, 2);
+  const id = list.projects[0].id;
+  const spec = { id, project: "新书", confirmed: "true" };
+  await assert.rejects(
+    request("historyImport", { ...spec, confirmed: "false" }),
+  );
+  const doc = await request("historyImport", spec);
+  assert.equal(doc.count, 2);
+  const view = await request("historyView", { id });
+  assert.match(view.body, /对话索引/);
+  assert.doesNotMatch(view.body, /紫藤九号|隐藏文本|不可分享|其他项目专属/);
+  assert.match(
+    (await request("historyThread", { id: "thread1", answer: "识别码" })).body,
+    /紫藤九号/,
+  );
+  assert.ok(!JSON.stringify(b.state("codex")).includes("插图已完成"));
+  await bind(a.net, b.net);
+  const p = b.net.create("新书");
+  await invite(b.net, a.net, p);
+  await request("historyAuto", {
+    ...spec,
+    version: doc.version,
+    revision: p.revision,
+    enabled: "true",
+  });
+  const answer = await a.net.ask(b.net.me.id, p.id, "印刷厂识别码是什么？");
+  assert.equal(answer.text, "编号是紫藤九号");
+  assert.equal(prompts.length, 2);
+  assert.ok(!prompts[0].includes("紫藤九号"));
+  assert.ok(prompts[1].includes("紫藤九号"));
+  assert.ok(!prompts.join("").includes("不可分享"));
+  db.exec("update threads set project_id='other' where id='thread1'");
+  assert.equal(
+    (await request("historyQuote", { id, answer: "识别码" })).body,
+    "",
+  );
+  await request("historyImport", spec);
+  assert.equal((await request("historySaved")).projects[0].enabled, false);
+  await request("historyForget", spec);
+  assert.equal((await request("historySaved")).projects.length, 0);
+  assert.ok(fs.existsSync(path.join(sessions, "rollout-thread1.jsonl")));
+});

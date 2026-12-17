@@ -177,6 +177,7 @@ class Link {
       );
     }
     if (this.codePin) check(this.pair && this.card.pin === this.codePin);
+    check(!n.reserved(this.member));
     const old = n.s.links[this.member];
     check(!old || old.card.pin === this.card.pin);
     if (this.pair) {
@@ -420,7 +421,7 @@ export class Peers extends Ledger {
   }
   ready(m, pid) {
     const l = this.online.get(m);
-    if (!l?.remote || l.socket.destroyed) return false;
+    if (this.reserved(m, pid) || !l?.remote || l.socket.destroyed) return false;
     if (!pid) return !!this.s.links[m]?.bindingID;
     const p = this.project(pid),
       scope = l.scopes?.[pid];

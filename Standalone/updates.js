@@ -59,6 +59,7 @@ export function checkFile(data, expected) {
 export function active(service) {
   const n = service.net;
   return !!(
+    service.importing ||
     service.waiting.size ||
     n.out.size ||
     n.incoming.size ||

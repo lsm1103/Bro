@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { check, id, uuid, token, statement, verify } from "./identity.js";
 import { isIPv4 } from "node:net";
 export const line = (s, n = 24) =>
@@ -46,6 +47,12 @@ export class Ledger {
   }
   common(m) {
     return this.s.projects.filter((p) => uuid(m) && p.memberships[m]);
+  }
+  reserved(m, pid) {
+    return this.common(m).some(
+      (p) =>
+        (!pid || pid === p.id) && this.s.awaitingMigration?.[p.id]?.includes(m),
+    );
   }
   uses(m) {
     return !!(
@@ -107,6 +114,7 @@ export class Ledger {
   retire(pid) {
     this.s.projects = this.s.projects.filter((p) => p.id !== pid);
     delete this.s.rosters[pid];
+    if (this.s.awaitingMigration) delete this.s.awaitingMigration[pid];
     this.s.invites = this.s.invites.filter((i) => i.projectID !== pid);
   }
   remove(pid, m) {
@@ -154,7 +162,12 @@ export class Ledger {
         .filter((a) => a !== source && a !== this.me.id),
     });
     if (m === this.me.id || b.kind === "stop") this.retire(p.id);
-    else drop(p, m);
+    else {
+      drop(p, m);
+      const waiting = this.s.awaitingMigration?.[p.id];
+      if (waiting)
+        this.s.awaitingMigration[p.id] = waiting.filter((id) => id !== m);
+    }
   }
   seal() {
     for (const project of this.s.projects.filter(
@@ -162,7 +175,7 @@ export class Ledger {
     )) {
       const cards = {};
       for (const member of project.members)
-        if (member.id !== this.me.id)
+        if (member.id !== this.me.id && !this.reserved(member.id, project.id))
           cards[member.id] = {
             ...this.s.links[member.id].card,
             person: member,
@@ -170,8 +183,8 @@ export class Ledger {
       const prev = this.s.rosters[project.id]?.body;
       if (
         prev &&
-        JSON.stringify([prev.project, prev.cards]) ===
-          JSON.stringify([project, cards])
+        isDeepStrictEqual(prev.project, project) &&
+        isDeepStrictEqual(prev.cards, cards)
       )
         continue;
       this.s.rosters[project.id] = this.identity.signed({
@@ -237,6 +250,7 @@ export class Ledger {
     for (const [m, c] of Object.entries(cards)) {
       check(
         validCard(c) &&
+          !this.reserved(m) &&
           m === c.person.id &&
           p.memberships[m] &&
           !pins.has(c.pin) &&
@@ -295,6 +309,7 @@ export class Ledger {
       else if (i.consent !== undefined) decisions[i.id] = i.consent;
     }
     for (const p of this.common(m)) {
+      if (this.reserved(m, p.id)) continue;
       scopes[p.id] = { sender: p.memberships[me], recipient: p.memberships[m] };
       const n = this.s.rosters[p.id];
       if (

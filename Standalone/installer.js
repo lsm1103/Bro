@@ -188,7 +188,17 @@ function register(host, cli, { base, dest }) {
       market.name === "bro-local" &&
         market.plugins.length === 1 &&
         market.plugins[0].name === "bro" &&
-        fs.existsSync(path.join(previous, "plugins/bro/bro.cjs")),
+        (fs.existsSync(path.join(previous, "plugins/bro/bro.cjs")) ||
+          (process.platform === "darwin" &&
+            codex &&
+            !updateOnly &&
+            process.argv.includes("--replace-mac") &&
+            path.dirname(path.dirname(previous)) ===
+              path.join(path.dirname(dir), "Plugins") &&
+            path.basename(previous) === "Codex" &&
+            fs.existsSync(path.join(previous, "plugins/bro/server.py")) &&
+            fs.existsSync(path.join(dir, "device.pem")) &&
+            fs.existsSync(path.join(dir, "state.json")))),
       "已有其他同名市场或 Mac 配套插件，已保留，未切换工作区",
     );
   }

@@ -94,18 +94,26 @@ test("联系人字段仅明确授权后返回且模型看不到本人填写的�
     });
   await bind(a.net, b.net);
   const ask = () => a.net.ask(b.net.me.id, null, "职责");
-  assert.equal((await ask()).status, "denied");
+  const pending = ask();
+  await wait(() => b.waiting.size);
+  const id = b.s.logs[0].id;
+  assert.equal(b.s.logs[0].setup, "job");
   await b.edit("personal", {
+    id,
     kind: "job",
     audience: "selected",
     members: a.net.me.id,
     value: "排班负责人",
   });
+  assert.match((await pending).text, /排班负责人/);
   assert.match((await ask()).text, /排班负责人/);
   await b.edit("unbind", { id: a.net.me.id });
   await wait(() => !a.net.ready(b.net.me.id));
   await bind(a.net, b.net);
-  assert.equal((await ask()).status, "denied");
+  const again = ask();
+  await wait(() => b.waiting.size);
+  await b.edit("reject", { id: b.s.logs[0].id });
+  assert.match((await again).text, /暂时没有向你开放/);
 });
 test("只读模型协商，拒绝工具和可写模式", async (t) => {
   const dir = temp(t);
@@ -249,4 +257,157 @@ test("同会话直问按轮次取回，超时与人工确认继续原任务，�
     assert.equal((await ask(q)).turn, ticket.turn);
   }
   assert.equal(calls, 4);
+});
+
+test("临时摘录回答原问题，创建项目和邀请不必等待回答", async (t) => {
+  let resume;
+  const a = await setup(t, "甲"),
+    b = await setup(t, "乙", async (_, prompt) => {
+      if (!prompt.includes("一次性摘录"))
+        return JSON.stringify({ scope: "folder", fields: [], project: 0 });
+      await new Promise((r) => (resume = r));
+      return JSON.stringify({
+        scope: "project",
+        use: [],
+        action: "answer",
+        answer: "周五",
+      });
+    });
+  await bind(a.net, b.net);
+  const pending = a.net.ask(b.net.me.id, null, "需求何时上线？");
+  await wait(() => b.waiting.size);
+  const id = b.s.logs[0].id;
+  assert.equal(b.s.logs[0].setup, "folder");
+  await b.edit("reply", { id, kind: "folder", body: "一次性摘录" });
+  await wait(() => resume);
+  await assert.rejects(b.edit("reply", { id, kind: "folder", body: "旧请求" }));
+  await b.edit("project", { project: "新需求" });
+  await b.edit("invite", { project: "新需求", id: a.net.me.id });
+  await wait(() => a.net.s.invites.length);
+  resume();
+  assert.equal((await pending).text, "周五");
+  assert.ok(!JSON.stringify(b.s).includes("一次性摘录"));
+  assert.equal(b.s.shares.length, 0);
+});
+
+test("从共享授权页保存也会继续原问题，暂停后旧弹窗不能授权", async (t) => {
+  const a = await setup(t, "甲"),
+    b = await setup(t, "乙", async () =>
+      JSON.stringify({ scope: "personal", fields: ["job"], project: 0 }),
+    );
+  await bind(a.net, b.net);
+  const ask = () => a.net.ask(b.net.me.id, null, "你的职责？");
+  const first = ask(),
+    second = ask();
+  await wait(() => b.waiting.size === 2);
+  const grant = {
+    kind: "job",
+    value: "开发",
+    audience: "selected",
+    members: a.net.me.id,
+  };
+  await b.edit("personal", grant);
+  for (const result of await Promise.all([first, second]))
+    assert.match(result.text, /开发/);
+  await b.edit("personal", { ...grant, audience: "none" });
+  const pending = ask();
+  await wait(() => b.waiting.size);
+  const id = b.s.logs[0].id;
+  await b.edit("pause", { enabled: "true" });
+  assert.equal((await pending).status, "denied");
+  await assert.rejects(b.edit("personal", { ...grant, id }));
+  assert.equal(b.s.fields.job.audience, "none");
+});
+
+test("已建项目补充临时摘录仍需遵守本人审核", async (t) => {
+  const a = await setup(t, "甲"),
+    b = await setup(t, "乙", async (_, prompt) =>
+      JSON.stringify({
+        scope: "project",
+        use: [],
+        action: prompt.includes("资料片段甲") ? "answer" : "partial",
+        answer: "计划周五上线",
+      }),
+    );
+  await bind(a.net, b.net);
+  const p = b.net.create("新书");
+  await invite(b.net, a.net, p);
+  await b.edit("policy", {
+    project: p.name,
+    revision: p.revision,
+    work: "review",
+    files: "deny",
+    personal: "deny",
+    other: "deny",
+    purpose: "",
+  });
+  const pending = a.net.ask(b.net.me.id, p.id, "什么时候上线？");
+  await wait(() => b.waiting.size);
+  const log = b.s.logs[0];
+  assert.equal(log.setup, "folder");
+  await b.edit("reply", { id: log.id, kind: "folder", body: "资料片段甲" });
+  await wait(() => b.waiting.size);
+  assert.equal(log.draft, "计划周五上线");
+  await b.edit("reply", { id: log.id, answer: "周五" });
+  assert.equal((await pending).text, "周五");
+});
+
+test("两人同时问职责，授权给一人不改变另一人的待办", async (t) => {
+  const a = await setup(t, "甲"),
+    b = await setup(t, "乙", async () =>
+      JSON.stringify({ scope: "personal", fields: ["job"], project: 0 }),
+    ),
+    c = await setup(t, "丙");
+  await bind(a.net, b.net);
+  await bind(c.net, b.net);
+  const first = a.net.ask(b.net.me.id, null, "你的职责？"),
+    second = c.net.ask(b.net.me.id, null, "你的职责？");
+  await wait(() => b.waiting.size === 2);
+  const key = (peer) => b.s.logs.find((x) => x.requester === peer.net.me.id).id;
+  await b.edit("personal", {
+    id: key(a),
+    kind: "job",
+    audience: "selected",
+    members: a.net.me.id,
+    value: "开发",
+  });
+  assert.match((await first).text, /开发/);
+  assert.ok(b.waiting.has(key(c)));
+  await b.edit("reject", { id: key(c) });
+  assert.match((await second).text, /暂时没有向你开放/);
+  assert.deepEqual(Object.keys(b.s.fields.job.members), [a.net.me.id]);
+});
+
+test("联系人可问范围按绑定过滤，仅列类别，语义询问不触发授权", async (t) => {
+  let calls = 0;
+  const a = await setup(t, "甲"),
+    b = await setup(t, "乙", async () => {
+      calls++;
+      return JSON.stringify({ scope: "overview", fields: [], project: 0 });
+    }),
+    c = await setup(t, "丙");
+  await bind(a.net, b.net);
+  await bind(c.net, b.net);
+  const ask = (sender, q = "你能回答哪些信息？") =>
+    sender.net.ask(b.net.me.id, null, q);
+  assert.match((await ask(a)).text, /没有向你开放/);
+  await b.edit("personal", {
+    kind: "job",
+    audience: "selected",
+    members: a.net.me.id,
+    value: "模拟正文",
+  });
+  await b.edit("personal", { kind: "time", audience: "all" });
+  const r = await ask(a);
+  assert.equal(r.source, "可提问范围");
+  assert.equal(r.text, "你可以问我：职位和职责、当地时间。");
+  assert.equal((await ask(c)).text, "你可以问我：当地时间。");
+  assert.equal(calls, 0);
+  const p = a.net.create("模拟项目");
+  await invite(a.net, b.net, p);
+  const other = await ask(a, "有哪些类别是对我开放的呢？");
+  assert.match(other.text, /共同项目/);
+  assert.doesNotMatch(other.text, /模拟正文|模拟项目|设备概况/);
+  assert.equal(calls, 1);
+  assert.equal(b.waiting.size, 0);
 });

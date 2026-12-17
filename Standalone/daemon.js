@@ -1,3 +1,4 @@
+import { notifyReview } from "./notifications.js";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -73,6 +74,14 @@ export async function daemon(host) {
     pages.set(key, { ...data, kind, expires: Date.now() + 2700000 });
     return origin(port) + "/" + kind + "#" + key;
   }
+  service.notify = (id) =>
+    notifyReview(async () => {
+      const selected = Object.keys(service.s.managed).find(
+        (h) => service.s.managed[h],
+      );
+      if (selected && service.waiting.has(id))
+        await launch(page({ host: selected, focus: id }, "workspace"));
+    });
   async function run(data) {
     if (data.command === "status")
       return {
@@ -116,7 +125,17 @@ export async function daemon(host) {
         ["bro_manage", "bro_inspect", "bro_ui"].includes(name) &&
           (name !== "bro_ui" || args.view === "workspace"),
       );
-      return invoke(service, { host: p.host, scope: null, name, args });
+      const result = await invoke(service, {
+        host: p.host,
+        scope: null,
+        name,
+        args,
+      });
+      if (p.focus && result.audit) {
+        result.focus = p.focus;
+        delete p.focus;
+      }
+      return result;
     }
     check(name === "bro_ui");
     const op = p.kind === "directory" ? "status" : "thread";

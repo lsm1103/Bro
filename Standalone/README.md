@@ -1,13 +1,13 @@
 # 布洛独立插件
 
-Windows、Linux 用户只需把 [安装说明](https://raw.githubusercontent.com/lsm1103/Bro/main/install.md) 交给当前宿主。Codex 版使用已有的 Node.js 22+ 和 Codex，成品包含管理页、工具、局域网服务及 Codex 的 ACP 适配器脚本。无需安装 npm 依赖。Claude Code 另用 npm 安装它自己的适配器，Antigravity 需要本机 agy。
+Windows、macOS、Linux 用户只需把 [安装说明](https://raw.githubusercontent.com/lsm1103/Bro/main/install.md) 交给当前宿主。Codex 版使用已有的 Node.js 22+ 和 Codex，成品包含管理页、工具、局域网服务及 Codex 的 ACP 适配器脚本。无需安装 npm 依赖。Claude Code 另用 npm 安装它自己的适配器，Antigravity 需要本机 agy。
 
 ## 设计与交付顺序
 
 | 阶段 | 代码与验收 |
 | --- | --- |
 | 合并基线 | 保留 0.8.1 成员直连和点名异步回执，重试沿用同一会话和轮次 |
-| 设备与网络 | `identity.js` 管理设备签名和加密，`ledger.js` 校验项目名单、邀请和撤销，`peers.js` 通过局域网发现和 TLS 直连。与 Swift 进程互相创建项目、加密问答，创建者离线后成员仍可直连 |
+| 设备与网络 | `identity.js` 管理设备签名和加密，`ledger.js` 校验项目名单、邀请和撤销，`peers.js` 通过局域网发现和 TLS 直连。两端互相创建项目、加密问答，创建者离线后成员仍可直连 |
 | 工作区 | `store.js` 原子写入本机状态和 Markdown，`workspace.js` 处理管理操作，`service.js` 管理会话、知识摘录、权限、待确认答复和记录。受限模型协议在 `acp.js` |
 | 宿主接入 | `build.js` 复用仓库内的管理页、卡片、技能和图标。工具契约在 `contract.json`。Codex 通过 MCP 使用内嵌页，其他宿主由本人使用本机浏览器管理。提供给模型的分栏地址仅限只读 |
 | 分发 | `dist/bro.cjs` 同时是安装器和插件入口。`installer.js` 注册本地市场并逐文件检查缓存。安装文档固定提交和 SHA-256，Windows 测试用真实 Codex 连续安装两次并读取工具、页面和技能 |
@@ -19,6 +19,22 @@ Windows、Linux 用户只需把 [安装说明](https://raw.githubusercontent.com
 - 发现依赖本地网络的组播和 IPv4 互访。若系统询问，请本人核对网络及应用。不同子网、企业网络隔离和防火墙可能阻止发现。不要关闭安全防护。成员离线时不会收到撤销事件，重新同步后才生效。
 - 自动答复使用接收方选择的已登录模型。测试连接只核验 ACP 初始化。发送真实模型请求可能产生费用。人工答复需要在「读取记录」中及时确认。个人字段默认关闭，项目资料只有在本人选择摘录后才可使用。修改文件后先重新索引，再重新授权。此处的重新索引只更新由本插件管理的文档。
 - 需要暂时离线时，在设置里断开局域网连接。已有旧版请先重新执行安装说明。新版在设置里可手动检查和安装更新，也可选择开启空闲自动更新。多个宿主共享一个独立后台，自动更新以最后一次开启的宿主为准。移除插件请使用宿主的插件管理，先断开网络，再用同一份已校验文件运行 `node bro.cjs stop`。这些操作保留个人工作区。
+
+## 旧版数据迁移
+
+此工具用于旧 Mac 上由本人明确要求的单次迁移。仅支持默认旧库 TongZhuo/Workspace、本人创建的项目和空白目标。先退出旧客户端，确认没有进行中的咨询。若有额外知识文档、共享、邀请、其他人创建的项目或非默认模型，先单独处理。请勿删除现有纯插件工作区来绕过检查。
+
+使用 Node.js 22.13 及以上版本，在 Standalone 目录执行以下步骤。迁移和替换旧市场是两步。迁移成功后若安装失败，只重试安装。
+
+```bash
+npm ci
+npm run build
+node migrate-mac.js
+node dist/bro.cjs install codex --replace-mac
+node dist/bro.cjs status
+```
+
+迁移工具通过 SQLite 只读备份保留已提交的写前日志数据。快照和旧设备密钥备份位于 ~/Library/Application Support/Bro/MigrationBackups。不要分享此目录。迁移会校验设备公钥、原项目签名、配对关系和授权范围，转换收发记录。原始会话及旧版历史保存在旧库和快照中，不会自动发给模型。其他宿主的授权不触发安装。旧版未核验成员保留名额，不能收发项目问题。
 
 ## 开发验证
 
@@ -32,12 +48,6 @@ npm test
 node test/install.js
 # 仅在允许短暂发布虚构身份的局域网运行
 node test/discovery.js
-cd ..
-# 以下是 Mac 客户端和跨语言验证
-BRO_STANDALONE_NODE="$(command -v node)" BRO_TEST_BONJOUR=1 swift test -j 3
-/usr/bin/python3 -I -B -m unittest discover -s Tests/CodexPlugin
-/usr/bin/python3 -I -B Scripts/check-codex-plugin.py
-/usr/bin/python3 -I -B Tests/Updates/verify-update.py --codex
 ```
 
-在仓库根目录执行 `swift Scripts/sign-update.swift sign-plugin 版本号 Standalone/dist/bro.cjs`，核对版本与插件清单一致。把生成的独立插件签名行、成品提交和 SHA-256 同步到 `install.md` 后一起推送。自动更新只接受发布者签名的更高版本，核验成品摘要后才执行独立安装器。不要修改 Mac 签名声明和已发布的版本标签。最后从固定网址下载，核对字节并在空白配置中安装。
+发布前核对成品版本、固定提交和摘要。在 Standalone 目录运行 `node sign-plugin.js`，用输出的签名声明更新公开安装文档。自动更新仅接受发布者签名的更高版本。

@@ -39,22 +39,12 @@ test("独立更新只信任发布者签名，拒绝篡改、重复和降级", ()
   assert.equal(active(svc), true);
 });
 
-test("共用管理页面的操作在独立插件和 Mac 都有处理入口", () => {
+test("管理页面的操作在插件契约和后台都有处理入口", () => {
   const read = (p) => fs.readFileSync(new URL(p, import.meta.url), "utf8");
   const ui = read("../../Codex/plugins/bro/ui/manage.js");
   const tools = JSON.parse(read("../contract.json")).tools;
   const control = tools.find((x) => x.name === "bro_manage");
   const ops = control.inputSchema.properties.op.enum;
-  const mac = read("../../Codex/plugins/bro/server.py")
-    .split('tool("bro_manage"')[1]
-    .split('tool("bro_status"')[0];
-  const macHandlers = [
-    "Contacts/BroActions",
-    "Domain/CodexService",
-    "Domain/CodexConsole",
-  ]
-    .map((f) => read("../../Sources/Bro/" + f + ".swift"))
-    .join("\n");
   const independent = read("../workspace.js");
   for (const op of new Set(
     [...ui.matchAll(/change\("([a-zA-Z]+)"/g)]
@@ -62,8 +52,6 @@ test("共用管理页面的操作在独立插件和 Mac 都有处理入口", () 
       .concat(["connect", "stopProject", "leaveProject", "revokeShare"]),
   )) {
     assert.ok(ops.includes(op), op);
-    assert.ok(mac.includes('"' + op + '"'), op);
-    assert.ok(macHandlers.includes('"' + op + '"'), op);
     assert.ok(independent.includes('"' + op + '"'), op);
   }
   assert.ok(

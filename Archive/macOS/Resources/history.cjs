@@ -1,0 +1,371 @@
+// 只在本人打开选择器、明确导入或使用已授权记忆时启动。参数和结果只走本机管道。
+const fs = require("node:fs"),
+  path = require("node:path"),
+  os = require("node:os"),
+  crypto = require("node:crypto");
+const hash = (s) => crypto.createHash("sha256").update(s).digest("hex");
+const home = path.resolve(
+  process.env.CODEX_HOME || path.join(os.homedir(), ".codex"),
+);
+const fail = (message) => {
+  throw Object.assign(new Error(message), { public: true });
+};
+const clean = (s) =>
+  String(s || "")
+    .replace(/[\x00-\x1f]+/g, " ")
+    .trim();
+const safe = (s) =>
+  !/(?:BEGIN .*PRIVATE KEY|(?:api[_-]?key|password|token|secret|密码|密钥)\s*[:=：]|sk-[\w-]{16,}|Bearer\s+[\w.-]{12,})/i.test(
+    s,
+  );
+const terms = (s) => {
+  const set = new Set();
+  for (const m of s.toLowerCase().matchAll(/[a-z0-9_]{2,}|(?=([一-鿿]{2}))/g))
+    set.add(m[1] || m[0]);
+  return set;
+};
+function catalog() {
+  const { DatabaseSync } = require("node:sqlite");
+  const dbFile = fs
+    .readdirSync(home)
+    .filter((n) => /^state_\d+\.sqlite$/.test(n))
+    .sort((a, b) => b.localeCompare(a, "en", { numeric: true }))[0];
+  if (!dbFile) fail("没有找到本机 Codex 项目，请先打开 Codex。");
+  const db = new DatabaseSync(path.join(home, dbFile), { readOnly: true });
+  try {
+    let state = {};
+    try {
+      state = JSON.parse(
+        fs.readFileSync(path.join(home, ".codex-global-state.json"), "utf8"),
+      );
+    } catch {}
+    const projects = new Map(),
+      roots = new Map();
+    for (const { id, name } of db
+      .prepare("select id,name from projects order by position")
+      .all())
+      projects.set(id, {
+        id: "p" + hash(id),
+        name: clean(name).slice(0, 96),
+        threads: [],
+      });
+    for (const r of db
+      .prepare("select project_id,path from project_roots")
+      .all()) {
+      const root = path.resolve(r.path);
+      roots.set(root, roots.has(root) ? null : r.project_id);
+    }
+    const mapping =
+      Object.values(
+        state["app-server-project-id-by-legacy-project-id-by-host"] || {},
+      ).find((m) => Object.values(m).some((id) => projects.has(id))) || {};
+    const loose = new Set(state["projectless-thread-ids"] || []);
+    const all = [];
+    for (const r of db
+      .prepare(
+        "select id,rollout_path,cwd,title,project_id from threads where archived=0 and source in ('cli','vscode','app','desktop') order by updated_at desc",
+      )
+      .iterate()) {
+      if (!/^[\w-]{1,120}$/.test(r.id)) continue;
+      const legacy = state["thread-project-assignments"]?.[r.id]?.projectId;
+      const pid =
+        r.project_id ||
+        (!loose.has(r.id) &&
+          (legacy
+            ? mapping[legacy] || legacy
+            : roots.get(path.resolve(r.cwd))));
+      const p = projects.get(pid);
+      const t = {
+        id: r.id,
+        title: clean(r.title).slice(0, 100) || "未命名对话",
+        project: p?.name || "",
+        file: r.rollout_path,
+      };
+      if (!safe(t.title)) t.title = "已隐藏敏感标题";
+      p?.threads.push(t);
+      all.push(t);
+    }
+    return { all, projects: [...projects.values()] };
+  } finally {
+    db.close();
+  }
+}
+function openThread(t) {
+  const root = fs.realpathSync(path.join(home, "sessions"));
+  const file = fs.realpathSync(t.file);
+  if (
+    !file.startsWith(root + path.sep) ||
+    !file.endsWith(t.id + ".jsonl") ||
+    !fs.statSync(file).isFile()
+  )
+    fail("对话文件不可用。");
+  return fs.openSync(file, "r");
+}
+function message(line) {
+  let row;
+  try {
+    row = JSON.parse(line);
+  } catch {
+    return;
+  }
+  const m = row.payload;
+  if (
+    row.type !== "response_item" ||
+    m?.type !== "message" ||
+    !["user", "assistant"].includes(m.role) ||
+    m.phase === "commentary" ||
+    !Array.isArray(m.content)
+  )
+    return;
+  const text = m.content
+    .filter((x) => ["input_text", "output_text"].includes(x.type))
+    .map((x) => x.text)
+    .join("\n")
+    .trim();
+  if (
+    !text ||
+    /^(?:<|# AGENTS\.md|# IDE context|\[Request interrupted)/i.test(text) ||
+    !safe(text)
+  )
+    return;
+  return { text, who: m.role === "user" ? "提问" : "答复" };
+}
+async function* blocks(fd) {
+  for await (const block of fs.createReadStream(null, { fd, autoClose: false }))
+    yield block;
+  yield Buffer.from("\n");
+}
+async function scan(t) {
+  const fd = openThread(t),
+    rows = [];
+  let pos = 0,
+    tail = Buffer.alloc(0),
+    first = "",
+    last = "",
+    decision = "";
+  try {
+    for await (const block of blocks(fd)) {
+      const buf = Buffer.concat([tail, block]);
+      let start = 0,
+        end;
+      while ((end = buf.indexOf(10, start)) !== -1) {
+        const line = buf.subarray(start, end),
+          m = line.length < 2097152 && message(line);
+        if (m) {
+          const brief = clean(m.text).slice(0, 260);
+          if (m.who === "提问" && !first) first = brief;
+          if (m.who === "答复") last = brief;
+          const key = m.text
+            .split(/[。！？\n]/)
+            .find((s) =>
+              /决定|采用|已完成|结论|确认|上线|验收|修复|待办|下一步|约定|截止/.test(
+                s,
+              ),
+            );
+          if (key) decision = clean(key).slice(0, 180);
+          const tokens = [...terms(m.text.slice(0, 16000))].map((x) =>
+            hash(x).slice(0, 8),
+          );
+          rows.push({
+            pos,
+            len: line.length,
+            digest: hash(line),
+            keys: tokens.join(" "),
+          });
+        }
+        pos += line.length + 1;
+        start = end + 1;
+      }
+      tail = Buffer.from(buf.subarray(start));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return {
+    id: t.id,
+    title: t.title,
+    summary: [
+      first && "需求 · " + first,
+      decision && "要点 · " + decision,
+      last && "最近答复 · " + last,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    rows,
+  };
+}
+const brief = (t) => ({
+  id: t.id,
+  title: t.title,
+  project: t.project || "",
+  count: t.rows?.length || 0,
+});
+function search(threads, available, question, quotes) {
+  const keys = [...terms(question.slice(0, 500))],
+    tokens = keys.map((x) => hash(x).slice(0, 8));
+  const results = [];
+  for (const t of threads) {
+    if (!available.has(t.id)) continue;
+    if (!fs.existsSync(available.get(t.id).file)) continue;
+    if (!quotes) {
+      const text = t.title + "\n" + t.summary;
+      results.push({
+        score: keys.filter((k) => text.toLowerCase().includes(k)).length,
+        text,
+      });
+    } else
+      for (const row of t.rows) {
+        const set = new Set(row.keys.split(" "));
+        results.push({
+          score: tokens.filter((k) => set.has(k)).length,
+          t,
+          row,
+        });
+      }
+  }
+  let body = "";
+  for (const hit of results
+    .sort((a, b) => b.score - a.score)
+    .slice(0, quotes ? 8 : 12)) {
+    if (!hit.score && question) continue;
+    if (!quotes) body += hit.text + "\n\n";
+    else {
+      const { t, row } = hit,
+        fd = openThread(available.get(t.id));
+      try {
+        const buf = Buffer.alloc(row.len);
+        fs.readSync(fd, buf, 0, row.len, row.pos);
+        if (hash(buf) !== row.digest) continue;
+        const m = message(buf);
+        if (!m) continue;
+        const at =
+          keys
+            .map((k) => m.text.toLowerCase().indexOf(k))
+            .find((i) => i >= 0) || 0;
+        body +=
+          "【" +
+          t.title +
+          " · " +
+          m.who +
+          "】\n" +
+          m.text.slice(Math.max(0, at - 350), at + 1600) +
+          "\n\n";
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+  }
+  return body.trim().slice(0, 11500);
+}
+async function run({ dir, kind, id, project, question = "", version }) {
+  const root = path.join(dir, "CodexMemory");
+  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  const file = (key) => path.join(root, key + ".json");
+  const valid = (key) => /^p[0-9a-f]{64}$/.test(key);
+  const read = (key) => JSON.parse(fs.readFileSync(file(key), "utf8"));
+  if (kind === "historyForget" && valid(id)) {
+    fs.rmSync(file(id), { force: true });
+    return {};
+  }
+  if (kind === "historyView" && valid(id)) {
+    const doc = read(id);
+    return {
+      body: doc.body.slice(0, 120000),
+      threads: doc.threads.map(brief),
+      project: doc.project,
+    };
+  }
+  const { all, projects } = catalog();
+  if (kind === "historyList")
+    return {
+      projects: projects.map((p) => ({
+        id: p.id,
+        name: p.name,
+        count: p.threads.length,
+      })),
+      threads: all.map(brief),
+    };
+  const available = new Map(all.map((t) => [t.id, t]));
+  if (kind === "historyThread") {
+    const t = available.get(id);
+    if (!t) fail("对话已归档或不存在。");
+    const thread = await scan(t);
+    return {
+      body:
+        search([thread], available, question, true) ||
+        search([thread], available, "", true),
+    };
+  }
+  if (!valid(id)) fail("请选择项目。");
+  const p = projects.find((p) => p.id === id);
+  if (!p) fail("Codex 项目已移除。");
+  const members = new Map(p.threads.map((t) => [t.id, t]));
+  let doc;
+  if (kind === "historyImport") {
+    if (!p.threads.length) fail("项目没有可读取的对话。");
+    const threads = [];
+    let skipped = 0;
+    for (const t of p.threads) {
+      try {
+        const x = await scan(t);
+        if (x.rows.length) threads.push(x);
+        else skipped++;
+      } catch {
+        skipped++;
+      }
+    }
+    if (!threads.length) fail("没有可读取的对话正文。请检查本地记录。");
+    const body =
+      "# " +
+      project +
+      " · 项目记忆\n\n" +
+      threads
+        .map((t, i) => "## " + (i + 1) + " · " + t.title + "\n" + t.summary)
+        .join("\n\n") +
+      "\n\n## 对话索引\n" +
+      threads
+        .map(
+          (t, i) =>
+            i + 1 + ". " + t.title + " · " + t.rows.length + " 条 · " + t.id,
+        )
+        .join("\n");
+    doc = {
+      id,
+      project,
+      threads,
+      body,
+      skipped,
+      updated: Date.now(),
+      version: crypto.randomUUID(),
+    };
+    const tmp = file(id) + "." + crypto.randomUUID();
+    fs.writeFileSync(tmp, JSON.stringify(doc), { flag: "wx", mode: 0o600 });
+    fs.renameSync(tmp, file(id));
+  } else if (["historyFind", "historyQuote"].includes(kind)) doc = read(id);
+  else fail("操作不可用。");
+  if (version && doc.version !== version) fail("记忆已更新，请重新授权。");
+  return {
+    id,
+    version: doc.version,
+    project: doc.project,
+    count: doc.threads.length,
+    skipped: doc.skipped,
+    body: search(doc.threads, members, question, kind === "historyQuote"),
+  };
+}
+let data = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (s) => (data += s));
+process.stdin.on("end", async () => {
+  try {
+    process.stdout.write(JSON.stringify(await run(JSON.parse(data))));
+  } catch (e) {
+    process.stdout.write(
+      JSON.stringify({
+        error: e.public
+          ? e.message
+          : "无法读取本机 Codex 记录，请检查数据格式和 Node.js 版本（需 22.13 或更高）。",
+      }),
+    );
+  }
+});

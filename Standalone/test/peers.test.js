@@ -23,3 +23,29 @@ test("双方确认、签名校验、创建者离线直连与撤销", async (t) =
   await wait(() => !b.common(c.me.id).length);
   await assert.rejects(b.ask(c.me.id, p.id, "问题"));
 });
+test("旧版未核验名额保留在项目，不能取得项目权限", async (t) => {
+  const a = await peer(t, "甲"),
+    b = await peer(t, "乙");
+  const p = a.create("迁移");
+  p.members.push(b.me);
+  p.memberships[b.me.id] = p.revision;
+  a.s.awaitingMigration = { [p.id]: [b.me.id] };
+  a.seal();
+  assert.equal(a.s.rosters[p.id].body.cards[b.me.id], undefined);
+  const signed = a.s.rosters[p.id];
+  signed.body.project = Object.fromEntries(Object.entries(p).reverse());
+  a.seal();
+  assert.equal(a.s.rosters[p.id], signed);
+  assert.equal(a.reserved(b.me.id), true);
+  a.online.set(b.me.id, {
+    remote: true,
+    socket: {},
+    scopes: {
+      [p.id]: { sender: p.revision, recipient: p.memberships[a.me.id] },
+    },
+  });
+  assert.equal(a.ready(b.me.id, p.id), false);
+  a.online.delete(b.me.id);
+  a.remove(p.id, b.me.id);
+  assert.equal(a.reserved(b.me.id), false);
+});

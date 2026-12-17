@@ -17,7 +17,7 @@ const paths = {
 function el(tag,cls,...kids){
   const n=document.createElement(tag);
   if(cls)n.className=cls;
-  // 所有来自角色和客户端的内容都作为纯文本显示。
+  // 所有来自角色和插件工作区的内容都作为纯文本显示。
   for(const k of kids)if(k!==null&&k!==undefined)n.append(k instanceof Node?k:document.createTextNode(String(k)));
   return n;
 }
@@ -52,7 +52,7 @@ function empty(title,detail,action){
 const pages={
  agents:["我的布洛","本机的布洛和连接状态。"],
  team:["联系人","可直接提问的联系人及项目成员。"],
- knowledge:["知识库","文档保存在这台 Mac 上，正文在布洛中查看。"],
+ knowledge:["知识库","文档保存在这台电脑 上，正文在布洛中查看。"],
  grants:["共享授权","查看授权状态。在布洛内调整范围或撤销。"],
  audit:["读取记录","查看每次咨询的接收角色与执行状态。"]
 };
@@ -79,7 +79,7 @@ function workspace(d){
   if(window.broConsole && (d.managed || ([5,8].includes(d.consoleVersion) && d.workspace==="personal")))return window.broConsole.page(d);
   const brand=el("img");brand.src=document.querySelector("link[rel=icon]").href;brand.alt="";
   const toolbar=el("div","toolbar",el("div","brand",brand,"布洛",tag(d)),
-    el("div","controls",el("span","state","已连接"),btn("刷新","refresh","icon",refresh),btn("在布洛中管理","open","primary",()=>openNative(selected))));
+    el("div","controls",el("span","state","已连接"),btn("刷新","refresh","icon",refresh),btn("在布洛中管理","open","primary",()=>openWorkspace(selected))));
   const nav=el("nav");nav.setAttribute("aria-label","布洛工作区");
   if(window.broConsole&&d.workspace==="demo")toolbar.querySelector(".controls").prepend(btn("进入我的工作区",null,"ask",window.broConsole.connect));
   if(d.consoleVersion===8&&d.workspace==="personal"){
@@ -107,7 +107,7 @@ function workspace(d){
     if(!shown.length)list.append(el("div","empty",q?"未找到匹配项":"这里还没有记录。"));
   };
   input.oninput=fill;fill();
-  const foot=el("div","foot",icon("grants"),people&&canDraft?"点名只会填入下方的 Codex 草稿。补充问题后由你发送。":d.workspace==="demo"?"演示角色使用预设回复。与个人工作区分开保存。":"目录来自本机布洛。知识正文、授权原文和运行参数留在客户端。");
+  const foot=el("div","foot",icon("grants"),people&&canDraft?"点名只会填入下方的 Codex 草稿。补充问题后由你发送。":d.workspace==="demo"?"演示角色使用预设回复。与个人工作区分开保存。":"目录来自本机布洛。知识正文、授权原文和运行参数留在插件工作区。");
   const content=el("section","grow",heading,el("label","filter",icon("search"),input),list,foot);
   return el("div","workspace",toolbar,el("div","grid",nav,content));
 }
@@ -138,7 +138,7 @@ function missing(t){
 }
 function thread(d){
   const top=el("header","toolbar",el("div","brand",el("h2","","本次协作"),tag(d)),
-    el("div","controls",btn("刷新","refresh","icon",refresh),d.session?btn("在布洛查看","open","icon",()=>openNative("chat")):null));
+    el("div","controls",btn("刷新","refresh","icon",refresh),d.session?btn("在布洛查看","open","icon",()=>openWorkspace("chat")):null));
   const pane=el("div","thread",top);
   if(!d.turns?.length){
     pane.append(empty("等待本次协作","在当前对话里输入“用布洛问小林，交卷超时后可以重试吗？”",btn("重新读取","refresh","ghost",refresh)));
@@ -166,7 +166,7 @@ function thread(d){
     else if(t.mode!=="direct"&&!t.withheld)block.append(el("p","pending","等待 Codex 记录结论"));
     pane.append(block);
   }
-  pane.append(el("footer","foot",icon("grants"),"仅显示发出的子问题、答复和结论。完整读取记录在布洛客户端。"));
+  pane.append(el("footer","foot",icon("grants"),"仅显示发出的子问题、答复和结论。完整读取记录在布洛插件。"));
   return pane;
 }
 async function expandAnswer(d){
@@ -192,12 +192,12 @@ function send(message){window.parent.postMessage({jsonrpc:"2.0",...message},"*")
 function rpc(method,params){
   return new Promise((resolve,reject)=>{
     const id=++serial;
-    const timer=setTimeout(()=>{queue.delete(id);reject(new Error("未收到宿主响应，请重新打开布洛。"))},12000);
+    const timer=setTimeout(()=>{queue.delete(id);reject(new Error("未收到宿主响应，请重新打开布洛。"))},params?.arguments?.fields?.kind?.startsWith("history")?155000:12000);
     queue.set(id,{resolve,reject,timer});send({id,method,params});
   });
 }
 function unpack(x){
-  if(x?.isError)throw new Error(x.content?.[0]?.text||"请检查布洛客户端。");
+  if(x?.isError)throw new Error(x.content?.[0]?.text||"请检查布洛插件。");
   const payload=x?._meta?.bro||x?.structuredContent||x?.bro||x;
   if(payload?.error)throw new Error(payload.error);
   return payload;
@@ -208,7 +208,7 @@ async function call(name,args){
   if(window.openai?.callTool)return unpack(await window.openai.callTool(name,args));
   throw new Error("请回到 Codex 重新打开布洛。");
 }
-async function openNative(page){
+async function openWorkspace(page){
   const args={page,workspace:data.workspace};
   if(page==="chat"&&data.session)args.session=data.session;
   const reply=await call("bro_open",args);
@@ -276,7 +276,7 @@ function problem(text){
   if(view!=="answer"){
     if(!window.broLocalPanel)row.append(btn("打开布洛","open","ghost",async()=>{
       await call("bro_open",{page:"agents"});
-      notify("请在客户端确认工作区，再点重试。");
+      notify("请在插件工作区确认工作区，再点重试。");
     }));
     row.append(btn("重试","refresh","ghost",refresh));
   }

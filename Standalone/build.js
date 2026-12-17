@@ -16,6 +16,7 @@ const files = Object.fromEntries(
 );
 for (const f of ["assets/glyph.png", "assets/logo.png"])
   files[f] = fs.readFileSync(root + f).toString("base64");
+files.history = fs.readFileSync("../Resources/history.cjs", "utf8");
 files.local = fs.readFileSync("local.js", "utf8");
 files.lock = JSON.parse(fs.readFileSync("../Adapters/package-lock.json"));
 const acp = "node_modules/@agentclientprotocol/codex-acp/";
@@ -49,7 +50,7 @@ const result = await build({
   write: false,
   format: "cjs",
   legalComments: "inline",
-  define: { ASSETS: JSON.stringify(files) },
+  define: { ASSETS: JSON.stringify(files), "import.meta.url": "undefined" },
 });
 fs.mkdirSync("dist", { recursive: true });
 fs.writeFileSync("dist/bro.cjs", result.outputFiles[0].contents);

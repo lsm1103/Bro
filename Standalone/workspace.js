@@ -1,3 +1,4 @@
+import { manageHistory } from "./history.js";
 import { line, person } from "./ledger.js";
 import { id, check, uuid } from "./identity.js";
 import { now, label } from "./store.js";
@@ -70,6 +71,7 @@ export class Workspace {
       ...m,
       mine: m.id === me.id,
       online: m.id === me.id || net.ready(m.id, pid),
+      awaitingVerification: net.reserved(m.id, pid),
       bound: !!l.links[m.id]?.bindingID,
       projects: net.common(m.id).map(label),
     });
@@ -243,6 +245,7 @@ export class Workspace {
         else s.provider = f.provider;
         break;
       case "update":
+        if (f.kind?.startsWith("history")) return manageHistory(this, host, f);
         if (f.kind === "editing") return {};
         check(this.updates, "请重新启动独立插件");
         await this.updates.manage(host, f);
@@ -258,7 +261,41 @@ export class Workspace {
             check(uuid(key) && l.links[key]?.bindingID);
             members[key] = l.links[key].bindingID;
           }
+        const w = m && this.waiting.get(m);
+        if (m)
+          check(
+            w?.valid() &&
+              w.setup === f.kind &&
+              w.original === s.fields[f.kind] &&
+              members[w.requester] &&
+              (Object.keys(members).length === 1 ||
+                f.value === w.original?.value) &&
+              Object.keys(members).every(
+                (key) =>
+                  key === w.requester ||
+                  w.original?.members?.[key] === members[key],
+              ) &&
+              Object.entries(w.original?.members || {}).every(
+                ([key, binding]) =>
+                  l.links[key]?.bindingID !== binding ||
+                  members[key] === binding,
+              ),
+            "问题已过期或联系人已变化",
+          );
+        check(
+          ["device", "time"].includes(f.kind) ||
+            f.audience === "none" ||
+            (f.value?.trim() &&
+              f.value.length <= (f.kind === "knowledge" ? 4000 : 1000)),
+          "请填写允许提供的内容",
+        );
         s.fields[f.kind] = { members, value: f.value, audience: f.audience };
+        for (const pending of this.waiting.values()) {
+          if (pending.setup !== f.kind) continue;
+          if (f.audience === "all" || members[pending.requester])
+            pending.finish(pending.valid());
+          else pending.original = s.fields[f.kind];
+        }
         break;
       }
       case "makeCode":
@@ -396,11 +433,17 @@ export class Workspace {
       case "reject":
       case "reply": {
         const w = this.waiting.get(m);
+        const value = w?.setup
+          ? w.setup === "folder" &&
+            f.kind === "folder" &&
+            f.body?.length <= 12000 &&
+            f.body
+          : f.answer;
         check(
-          w && w.valid() && (op === "reject" || f.answer.trim()),
+          w && w.valid() && (op === "reject" || (value && value.trim())),
           "请求已过期或授权已变化",
         );
-        w.finish(op === "reply" ? f.answer : null);
+        w.finish(op === "reply" ? value : null);
         break;
       }
       default:
