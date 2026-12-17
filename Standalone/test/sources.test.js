@@ -178,14 +178,16 @@ test("延迟审核保留原轮次，单次许可不变成长期授权", async (t
 });
 test("项目概览跨对话与知识摘录，新增消息增量整理，移出对话即停用", async (t) => {
   const { DatabaseSync } = await import("node:sqlite");
+  // Windows 必须先关闭 SQLite，才能清理临时目录。
+  let db;
+  t.after(() => db?.close());
   const home = temp(t),
     sessions = path.join(home, "sessions");
   fs.mkdirSync(sessions);
   const saved = process.env.CODEX_HOME;
   process.env.CODEX_HOME = home;
-  const db = new DatabaseSync(path.join(home, "state_5.sqlite"));
+  db = new DatabaseSync(path.join(home, "state_5.sqlite"));
   t.after(() => {
-    db.close();
     if (saved === undefined) delete process.env.CODEX_HOME;
     else process.env.CODEX_HOME = saved;
   });
