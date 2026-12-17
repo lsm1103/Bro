@@ -1,6 +1,7 @@
 # 安装布洛 0.8.2
 
 <!-- bro-update-v1 version=0.8.2 sha256=cbd13326ec57b0554a4277b2a660594e8b99c963df7661dc71a020e21ea3b846 ed25519=tsd4GmgI/QSrIOuyk8umFVZZPh2j2t505CXHkqCSzz5E/is8t9JpP3Q4HFoS7hIhLXRzbCnRPBCH/dGLusviAw== -->
+<!-- bro-plugin-v1 version=0.8.2 sha256=6c0005280eac4706521be162944c6708696d95a60aa66d519e5acac6985d6ccd ed25519=O7HqHaJlN3+VlO40Nvz6AjE2IO7B0V93N661X6dAiMpaWpkLiu92raQ0uMel3T6I1UnC1YXtDCoQuHg+0xR5Dw== -->
 
 把下面这句话发给正在使用的 Codex、Claude Code 或 Antigravity。
 
@@ -12,6 +13,27 @@
 | --- | --- |
 | macOS（Apple 芯片，macOS 14 或以上） | **同时安装布洛 App 和当前应用的配套插件**。跳到「Mac 客户端与配套插件」，沿用原工作区。 |
 | Windows | **只安装当前应用的独立插件**。完成 Windows 步骤后停止，无需安装布洛 App。 |
+| Linux | 使用下方 Linux 步骤安装当前宿主的独立插件。 |
+
+## Linux 独立插件
+
+确认用户要求安装，且当前宿主支持本地插件，已安装 Node.js 22 及以上、curl 和 sha256sum。按宿主将第一行的 codex 改为 claude 或 antigravity。若已有其他来源的同名插件，先核对来源。
+
+```bash
+bro_host=codex
+(
+  set -eu
+  node -e "process.exit(Number(process.versions.node.split('.')[0]) >= 22 ? 0 : 1)"
+  tmp="$(mktemp -d)"
+  trap 'rm -f "$tmp/bro.cjs"; rmdir "$tmp"' EXIT
+  curl --fail --silent --show-error --proto '=https' 'https://raw.githubusercontent.com/lsm1103/Bro/de6fb982969e92250f9951f2b8116ad146ea3f9c/Standalone/dist/bro.cjs' -o "$tmp/bro.cjs"
+  printf '%s  %s\n' '6c0005280eac4706521be162944c6708696d95a60aa66d519e5acac6985d6ccd' "$tmp/bro.cjs" | sha256sum -c -
+  node "$tmp/bro.cjs" install "$bro_host"
+  node "$tmp/bro.cjs" status
+)
+```
+
+在 Codex 左栏打开「布洛」或在支持的宿主中用 `bro_open` 打开本机管理页。首次授权由本人确认。工作区默认在 `~/.local/share/Bro/Standalone`。Linux 安装到此完成。
 
 ## Windows 独立插件
 
@@ -29,8 +51,8 @@ $ErrorActionPreference = 'Stop'
 $nodeExe = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
 & $nodeExe -e "process.exit(Number(process.versions.node.split('.')[0]) >= 22 ? 0 : 1)"
 if ($LASTEXITCODE -ne 0) { throw '需要 Node.js 22 或更新版本。' }
-$uri = 'https://raw.githubusercontent.com/lsm1103/Bro/b13e3f71484bf9a5541b208a9d5dfed5b4dbc4fa/Standalone/dist/bro.cjs'
-$sha = 'a10b2220eded55dc00b1c2ebb8a31f35208ccddf07528162f7aa87d17bb5708f'
+$uri = 'https://raw.githubusercontent.com/lsm1103/Bro/de6fb982969e92250f9951f2b8116ad146ea3f9c/Standalone/dist/bro.cjs'
+$sha = '6c0005280eac4706521be162944c6708696d95a60aa66d519e5acac6985d6ccd'
 $file = Join-Path ([IO.Path]::GetTempPath()) ("bro-" + [guid]::NewGuid() + ".cjs")
 try {
     Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $file
@@ -46,9 +68,9 @@ try {
 
 安装器会检查适配器协议、宿主启用状态和实际缓存文件。确认后台输出版本和进程号。若有同名的其他市场或 Mac 配套插件，保留原配置。校验失败时不要执行文件。安装完成后请用户在 Codex 左栏打开「布洛」并点击「连接我的工作区」，首次加载可能需要新会话或重新打开宿主。不要代替用户授权或联系真实同事做测试。
 
-设置名片后，两人都在同一局域网，其中一人开启「允许附近的人发现我」。双方核对六位号码并确认后可互邀项目。个人资料和知识默认不共享。自动回答需要对应宿主已登录，可能消耗模型额度。可在项目中选择「我确认后发」或「我来回复」。
+设置名片后，两人都在同一局域网，可以通过附近的人核对号码，或在「联系人」生成八位邀请码。私发给同事，对方输入后由邀请人点同意即可。两端都需要支持短码，局域网需允许广播。项目成员仍要单独邀请。个人资料和知识默认不共享。自动回答需要对应宿主已登录，可能消耗模型额度。可在项目中选择「我确认后发」或「我来回复」。
 
-升级时等当前咨询结束，重新按主分支的这份说明安装即可。独立版不读取 Mac 客户端的数据，没有原生客户端的自动更新功能。[独立版运行及验证说明](https://github.com/lsm1103/Bro/blob/main/Standalone/README.md)
+之前安装的独立插件若没有八位码或更新按钮，即使显示 0.8.2，也请按本文重新安装一次。新版支持在设置里检查更新和选择空闲自动更新。独立版不读取 Mac 客户端的数据。[独立版运行及验证说明](https://github.com/lsm1103/Bro/blob/main/Standalone/README.md)
 
 **Windows 到此结束。下文只适用于 Mac 客户端。**
 
