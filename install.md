@@ -2,21 +2,26 @@
 
 <!-- bro-update-v1 version=0.8.1 sha256=1a7ef68445ca2483847b22d330babc602f9895c56d3ee702304ae19fe8fc64e1 ed25519=OEqhMttCxfjE7gtcXavI6AQTQZYgaHtgYPGqk/mpWRMegs8NvHNiZ09MSIS1SmUtUWQybE0NJf6/GfSlD8YCDw== -->
 
-**先按操作系统选择安装方式。Windows 只执行下面的独立插件步骤，完成后停止。Mac 老用户请跳到「Mac 客户端与配套插件」，沿用原工作区。**
+把下面这句话发给正在使用的 Codex、Claude Code 或 Antigravity。
+
+> 请阅读 https://raw.githubusercontent.com/lsm1103/Bro/main/install.md ，识别我的操作系统，按对应步骤为当前应用安装或升级布洛，保留现有数据并验证安装结果。授权、绑定和邀请由我确认。
+
+**安装助手请先识别本机系统。首次安装和升级都只执行对应的一组步骤。**
+
+| 操作系统 | 安装内容 |
+| --- | --- |
+| macOS（Apple 芯片，macOS 14 或以上） | **同时安装布洛 App 和当前应用的配套插件**。跳到「Mac 客户端与配套插件」，沿用原工作区。 |
+| Windows | **只安装当前应用的独立插件**。完成 Windows 步骤后停止，无需安装布洛 App。 |
 
 ## Windows 独立插件
 
-把这句话发给 Windows 上的 Codex 即可。
-
-> 请阅读 https://raw.githubusercontent.com/lsm1103/Bro/main/install.md ，按 Windows 独立插件步骤为当前 Codex 安装或升级布洛，校验下载并验证安装。保留现有数据，授权、核对号码和邀请由我操作。
-
-插件直接使用本机的 Node.js 22 或以上和支持本地插件的 Codex。无需 Mac、Python、编译工具、管理员权限或手动解压。默认只装当前宿主，工作区在当前账户的 `%LOCALAPPDATA%\Bro\Standalone`。本机插件加载时会启动一个后台进程，关闭聊天后仍可接收提问。默认不写登录启动项。网络和模型登录由本人确认。
+插件直接使用本机的 Node.js 22 或以上和支持本地插件的 Codex。无需 Mac、Python、编译工具、管理员权限或手动解压。只为当前应用安装插件，工作区在当前账户的 `%LOCALAPPDATA%\Bro\Standalone`。本机插件加载时会启动一个后台进程，关闭聊天后仍可接收提问。默认不写登录启动项。网络和模型登录由本人确认。
 
 ### 给负责安装的助手
 
 确认用户要求安装后，在 Windows 本机使用 PowerShell。保留系统的网络及安全设置。先确认当前宿主的命令行可用。若 Codex 自带的命令行不在 PATH 中，可以把核实过的完整路径临时设为 `$env:BRO_CODEX_CLI`。宿主启动插件时也必须能找到 `node`。缺少必要条件时说明缺哪一项，不要静默安装其他运行时。
 
-默认选 `codex`。只有用户请求其他宿主时才将第一行改成 `claude` 或 `antigravity`。Claude Code 需要 npm 下载锁定版本的适配器，Antigravity 使用现有的 `agy acp`。这些宿主用 `bro_open` 打开本机管理页。
+按当前应用调整第一行。Codex 用 `codex`，Claude Code 用 `claude`，Antigravity 用 `antigravity`。Claude Code 需要 npm 下载锁定版本的适配器，Antigravity 使用现有的 `agy acp`。这些宿主用 `bro_open` 打开本机管理页。
 
 ```powershell
 $broHost = 'codex'
@@ -49,11 +54,9 @@ try {
 
 ## Mac 客户端与配套插件
 
-复制下面一句话到你正在使用的 Codex、Claude Code 或 Antigravity。
+首次安装和升级都要同时安装布洛 App 和当前应用的配套插件。安装完成后打开布洛，检查两者是否都已启用。
 
-> 请阅读 https://raw.githubusercontent.com/lsm1103/Bro/v0.8.1/install.md ，按文档在这台 Mac 上安装或升级布洛和当前应用的插件，校验安装包，保留原有数据，完成后打开布洛。授权、绑定和邀请由我确认。
-
-[下载内测包](https://github.com/lsm1103/Bro/releases/download/v0.8.1/Bro-0.8.1-macOS-arm64.zip) · [版本说明](https://github.com/lsm1103/Bro/releases/tag/v0.8.1) · [两台 Mac 快速上手](https://github.com/lsm1103/Bro/blob/v0.8.1/Docs/两台Mac快速上手.md)
+[此版本的 Mac 安装说明](https://raw.githubusercontent.com/lsm1103/Bro/v0.8.1/install.md) · [下载内测包](https://github.com/lsm1103/Bro/releases/download/v0.8.1/Bro-0.8.1-macOS-arm64.zip) · [版本说明](https://github.com/lsm1103/Bro/releases/tag/v0.8.1) · [两台 Mac 快速上手](https://github.com/lsm1103/Bro/blob/v0.8.1/Docs/两台Mac快速上手.md)
 
 ## 开始之前
 

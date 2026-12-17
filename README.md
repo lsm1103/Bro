@@ -10,15 +10,13 @@
 
 ## 给同事发一句话
 
-**Windows · 只装插件**
+> 请阅读 https://raw.githubusercontent.com/lsm1103/Bro/main/install.md ，识别我的操作系统，按对应步骤为当前应用安装或升级布洛，保留现有数据并验证安装结果。授权、绑定和邀请由我确认。
 
-> 请阅读 https://raw.githubusercontent.com/lsm1103/Bro/main/install.md ，按照 Windows 步骤为当前 Codex 安装或升级布洛独立插件，校验下载并验证安装。授权、绑定和邀请由我确认。
+**Windows · 只装独立插件**
 
 需要宿主能调用 Node.js 22 或更新版本。直接下载约 1.38 MB 的 [JS 成品](Standalone/dist/bro.cjs)，复用本机 Codex，无需 Python 或 Mac 客户端。首次使用从左栏「布洛」连接工作区。独立版保留单独的数据和设备身份，能与 0.8.1 的 Mac 用户互问。[技术方案与验证](Standalone/README.md)
 
-**Mac · 保留客户端**
-
-> 请阅读 https://raw.githubusercontent.com/lsm1103/Bro/main/install.md ，按文档在这台 Mac 上安装或升级布洛和当前应用的插件，校验安装包，保留原有数据，完成后打开布洛。授权、绑定和邀请由我确认。
+**macOS · 同时安装布洛 App 和配套插件**
 
 支持 Apple 芯片、macOS 14 或更新系统。内测包使用本机临时签名，未经 Apple 公证。首次安装需要本人授权本地网络和应用连接。0.7 用户需升级一次，双方升级后沿用原有项目、成员、会话和授权。无需新建团队或重新邀请。
 
