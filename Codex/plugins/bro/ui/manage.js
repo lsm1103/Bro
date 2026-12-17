@@ -404,7 +404,8 @@ window.broConsole=(()=>{
   }
   function invitations(n){
     for(const q of data.invitations.filter(x=>x.incoming)){
-      const approve=()=>change("accept",{id:q.id},"已接受邀请，首次加入会在连上创建者后完成。");
+      const approve=()=>confirmation("加入「"+q.project+"」？",q.person.name+" 邀请你成为项目成员。加入后成员可以向你提问，个人资料和本机文件不会自动共享。","确认加入",
+        ()=>change("accept",{id:q.id,groupID:q.projectID,project:q.project,confirmed:true},"已确认加入，连上创建者后生效。"));
       n.append(el("section","policy",spread(lead(q.project,q.person.name+" · "+q.person.broName+" 邀请你加入项目"),badge("待确认","on")),
         text("加入后，成员可直接问你项目问题。默认由 AI 回答，可能产生模型用量。个人资料与本机文件不会自动共享。"),
         row(action("拒绝",()=>change("decline",{id:q.id},"已拒绝邀请")),strong("接受邀请",approve))));
@@ -518,7 +519,16 @@ window.broConsole=(()=>{
     target.replaceChildren(search,choice,muted(projectMode?"已关联的项目直接使用现有记忆。新项目将读取可用对话并保存本机记忆。":"仅在本机提取相关原话，确认后才交给模型。"),row(action(projectMode?"允许读取并关联项目":"读取所选对话",load)),note);
   }
   function deleteProjectButton(p,short=false){
-    if(!p.mine||!p.deleteVersion)return null;
+    if(!p.mine){
+      const leave=()=>modal("退出「"+p.name+"」？",stack(
+        text("只退出你自己的账号。其他成员可以继续协作，联系人和原始文件不受影响。"),
+        lead("仅退出","停止协作和共享，保留本机项目与资料。"),
+        lead("退出并移除","同时从我的项目中移除。知识文档移到未分组，历史记录保留。"+(p.hasMemory?"将删除布洛生成的记忆和索引，保留 Codex 原始对话。":""))),
+        [action("仅退出",()=>change("leaveProject",scopeOf(p),"已退出，本机项目已保留",()=>choose("projects"))),
+         danger("退出并移除",()=>change("leaveAndRemove",{...scopeOf(p),version:p.deleteVersion,confirmed:true},"已退出并移除本机项目",()=>choose("projects")))]);
+      return danger(short?"退出":"退出项目",leave);
+    }
+    if(!p.deleteVersion)return null;
     const summary=[
       p.shared?"将停止所有成员的协作并撤回待处理的邀请。离线成员重新连接后生效。":"将从本机移除这个项目。",
       p.notes?p.notes+" 份知识将保留在知识库的「未分组」中。":"",
@@ -573,12 +583,11 @@ window.broConsole=(()=>{
     }
     n.append(list);
     const controls=row();
-    if(p.shared){
-      const label=p.mine?"停止项目协作":"退出项目";
-      const note=p.mine?"其他成员收到通知后停止协作。只想临时离线时，关闭本机连接即可。本机项目、知识、历史会话和联系人保留。":"你将退出本项目，撤销相关共享。其他成员可以继续协作。本机资料、历史会话和联系人保留。";
-      controls.append(danger(label,()=>confirmation(label+"？",note,label,
-        ()=>change(p.mine?"stopProject":"leaveProject",scopeOf(p),p.mine?"已停止本项目的协作":"已退出项目，其他成员可以继续协作",()=>choose("projects")),true)));
+    if(p.shared&&p.mine){
+      controls.append(danger("停止项目协作",()=>confirmation("停止项目协作？","其他成员收到通知后停止协作。本机项目、知识、历史会话和联系人保留。","停止项目协作",
+        ()=>change("stopProject",scopeOf(p),"已停止本项目的协作",()=>choose("projects")),true)));
     }
+    if(p.joinedAt)n.append(muted("本机确认加入时间 · "+asDate(p.joinedAt)));
     const remove=deleteProjectButton(p);
     if(remove)controls.append(remove);
     if(controls.childElementCount)n.append(el("div","foot",controls));

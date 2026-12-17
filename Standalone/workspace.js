@@ -34,7 +34,6 @@ export class Workspace {
   // 本机项目只有名称，删除后重建同名项目也不能复用原确认。
   deletionKeys = new Map();
   deletionInfo(name, p) {
-    if (p && p.ownerID !== this.net.me.id) return {};
     if (!this.deletionKeys.has(name)) this.deletionKeys.set(name, id());
     const memory = Object.values(this.s.memories || {}).find(
       (d) => d.project === name,
@@ -174,6 +173,7 @@ export class Workspace {
           mine: !p || p.ownerID === me.id,
           shared: !!p,
           ownerID: p?.ownerID,
+          joinedAt: p && l.joinedAt?.[p.id],
           memberIDs: Object.keys(p?.memberships || { [me.id]: 1 }),
           members: (p?.members || [me]).map((m) => row(m, p?.id)),
           notes: s.notes.filter((n) => n.project === name).length,
@@ -376,13 +376,20 @@ export class Workspace {
         );
         s.local.push(f.project);
         break;
+      case "leaveAndRemove":
       case "deleteProject": {
         const name = f.project;
         check(
           f.confirmed === "true" && s.local.includes(name),
           "请确认要删除的项目",
         );
-        check(!p || p.ownerID === n.me.id, "只能删除自己创建的项目");
+        if (op === "leaveAndRemove") {
+          group();
+          check(
+            p.ownerID !== n.me.id && p.memberships[n.me.id],
+            "只能退出自己加入的项目",
+          );
+        } else check(!p || p.ownerID === n.me.id, "只能删除自己创建的项目");
         check(!this.importing, "正在处理项目记忆，请稍后再试");
         check(
           f.version === this.deletionInfo(name, p).deleteVersion,
@@ -403,8 +410,20 @@ export class Workspace {
         n.invite(p ? group() : n.create(f.project).id, m);
         break;
       }
+      case "accept": {
+        const offer = l.invites.find((i) => i.id === m && i.incoming);
+        check(
+          f.confirmed === "true" &&
+            offer &&
+            offer.projectID === f.groupID &&
+            offer.name === f.project &&
+            l.links[offer.member]?.bindingID,
+          "请在项目邀请中核对项目和邀请人，再确认加入",
+        );
+        n.decide(m, op);
+        break;
+      }
       case "withdraw":
-      case "accept":
       case "decline":
         n.decide(m, op);
         break;

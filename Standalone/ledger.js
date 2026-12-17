@@ -104,7 +104,10 @@ export class Ledger {
     const i = this.s.invites.find((i) => i.id === iid);
     check(i && i.incoming === (op !== "withdraw") && i.consent === undefined);
     if (op === "withdraw") this.s.invites.splice(this.s.invites.indexOf(i), 1);
-    else i.consent = op === "accept" ? id() : "";
+    else if (op === "accept") {
+      i.consent = id();
+      i.acceptedAt = Date.now() / 1000;
+    } else i.consent = "";
     this.changed();
   }
   unbind(m) {
@@ -114,6 +117,7 @@ export class Ledger {
   retire(pid) {
     this.s.projects = this.s.projects.filter((p) => p.id !== pid);
     delete this.s.rosters[pid];
+    if (this.s.joinedAt) delete this.s.joinedAt[pid];
     if (this.s.awaitingMigration) delete this.s.awaitingMigration[pid];
     this.s.invites = this.s.invites.filter((i) => i.projectID !== pid);
   }
@@ -198,6 +202,21 @@ export class Ledger {
     const { project: p, cards, generation: g } = n.body,
       me = this.me.id,
       old = this.project(p.id);
+    // 离线退出后，创建者首次重连时仍可能发来旧名单。只忽略已签名退出的那次成员资格，
+    // 让当前连接继续投递退出通知，下一次邀请仍须重新确认。
+    if (
+      !old &&
+      this.s.notices.some(
+        ({ notice: { body: b } }) =>
+          b.kind === "leave" &&
+          b.memberID === me &&
+          b.projectID === p.id &&
+          b.ownerID === p.ownerID &&
+          b.membership === p.memberships?.[me],
+      )
+    )
+      return;
+    let acceptedAt;
     if (old && this.s.rosters[p.id]?.body.generation >= g) return;
     check(
       uuid(p.id) &&
@@ -245,6 +264,7 @@ export class Ledger {
           join(i, i.consent, source, me) === p.memberships[me] &&
           this.s.projects.length < 64,
       );
+      acceptedAt = i.acceptedAt;
     }
     const pins = new Set([owner.card.pin]);
     for (const [m, c] of Object.entries(cards)) {
@@ -291,6 +311,7 @@ export class Ledger {
     this.s.rosters[p.id] = n;
     if (old) this.s.projects[this.s.projects.indexOf(old)] = copy;
     else {
+      if (acceptedAt) (this.s.joinedAt ??= {})[p.id] = acceptedAt;
       this.s.projects.push(copy);
       this.s.invites = this.s.invites.filter((i) => i.projectID !== p.id);
     }

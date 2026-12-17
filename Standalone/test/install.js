@@ -56,7 +56,7 @@ try {
       }
     }
     await rpc("initialize", {
-      clientInfo: { name: "bro_verify", title: "布洛联调", version: "0.8.6" },
+      clientInfo: { name: "bro_verify", title: "布洛联调", version: "0.8.7" },
       capabilities: { experimentalApi: true },
     });
     await rpc("initialized", {}, true);
