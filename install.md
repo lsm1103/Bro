@@ -1,12 +1,12 @@
-# 布洛 0.8.5 纯插件安装说明
+# 布洛 0.8.6 纯插件安装说明
 
-<!-- bro-plugin-v1 version=0.8.5 sha256=c9ecc700a99f93bb2b3d06c609422352ba8b5730736f721a990008cd0d1e2e0e ed25519=t/6+Pz8Idptmibh6fh1+MY97qK2wooNfeubJoKoZpgY81tfpvOlObwmZxdVUECiv1EofNJ1y7+JrRxwQwpR9Cw== -->
+<!-- bro-plugin-v1 version=0.8.6 sha256=b463567c1a6ddc5f355ed51b64f3b620148d9b50f2b835abfa9de757f9d0f3cd ed25519=DgcLZOqU3EKxxU2jeZf14uz2bpRsmawQwD5TkpbAigp8yv+69DxbPW8zm6khE43ZIF6dXKGbUfgSvpIhI1/HAA== -->
 
 macOS、Windows、Linux 统一使用纯插件。Mac 客户端已停止开发，不要安装、启动、更新或移除旧 App。只为当前宿主安装插件。授权、绑定和邀请由本人确认。已有更高版本时不要降级。已安装纯插件的用户也可在「设置 → 版本更新」检查更新。
 
 ## macOS 和 Linux
 
-macOS 上若已有旧布洛客户端数据或旧配套插件，请先确认是否迁移。需要迁移时，请按[旧版数据迁移说明](https://github.com/lsm1103/Bro/blob/v0.8.5/Standalone/README.md#旧版数据迁移)从 0.8.5 源码包执行，迁移并安装后停止。不得覆盖现有工作区或自动创建新身份替代旧身份。
+macOS 上若已有旧布洛客户端数据或旧配套插件，请先确认是否迁移。需要迁移时，请按[旧版数据迁移说明](https://github.com/lsm1103/Bro/blob/v0.8.6/Standalone/README.md#旧版数据迁移)从 0.8.6 源码包执行，迁移并安装后停止。不得覆盖现有工作区或自动创建新身份替代旧身份。
 
 确认用户要求安装，且当前宿主支持本地插件，已安装 Node.js 22 及以上、curl 和 sha256sum 或 shasum。按宿主将第一行的 codex 改为 claude 或 antigravity。若已有其他来源的同名插件，先核对来源。
 
@@ -17,13 +17,13 @@ bro_host=codex
   node -e "process.exit(Number(process.versions.node.split('.')[0]) >= 22 ? 0 : 1)"
   tmp="$(mktemp -d)"
   trap 'rm -f "$tmp/bro.cjs"; rmdir "$tmp"' EXIT
-  curl --fail --silent --show-error --proto '=https' 'https://raw.githubusercontent.com/lsm1103/Bro/36c3b1fe8cb4bc8ee65deebd826a43d464d4b54c/Standalone/dist/bro.cjs' -o "$tmp/bro.cjs"
+  curl --fail --silent --show-error --proto '=https' 'https://raw.githubusercontent.com/lsm1103/Bro/75efad91918b254f5b3a59ca474e80a0e5ca6d84/Standalone/dist/bro.cjs' -o "$tmp/bro.cjs"
   if command -v sha256sum >/dev/null 2>&1; then
     verify_bro_file() { sha256sum -c -; }
   else
     verify_bro_file() { shasum -a 256 -c -; }
   fi
-  printf '%s  %s\n' 'c9ecc700a99f93bb2b3d06c609422352ba8b5730736f721a990008cd0d1e2e0e' "$tmp/bro.cjs" | verify_bro_file
+  printf '%s  %s\n' 'b463567c1a6ddc5f355ed51b64f3b620148d9b50f2b835abfa9de757f9d0f3cd' "$tmp/bro.cjs" | verify_bro_file
   node "$tmp/bro.cjs" install "$bro_host"
   node "$tmp/bro.cjs" status
 )
@@ -47,8 +47,8 @@ $ErrorActionPreference = 'Stop'
 $nodeExe = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
 & $nodeExe -e "process.exit(Number(process.versions.node.split('.')[0]) >= 22 ? 0 : 1)"
 if ($LASTEXITCODE -ne 0) { throw '需要 Node.js 22 或更新版本。' }
-$uri = 'https://raw.githubusercontent.com/lsm1103/Bro/36c3b1fe8cb4bc8ee65deebd826a43d464d4b54c/Standalone/dist/bro.cjs'
-$sha = 'c9ecc700a99f93bb2b3d06c609422352ba8b5730736f721a990008cd0d1e2e0e'
+$uri = 'https://raw.githubusercontent.com/lsm1103/Bro/75efad91918b254f5b3a59ca474e80a0e5ca6d84/Standalone/dist/bro.cjs'
+$sha = 'b463567c1a6ddc5f355ed51b64f3b620148d9b50f2b835abfa9de757f9d0f3cd'
 $file = Join-Path ([IO.Path]::GetTempPath()) ("bro-" + [guid]::NewGuid() + ".cjs")
 try {
     Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $file
