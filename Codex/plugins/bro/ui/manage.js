@@ -132,13 +132,13 @@ window.broConsole=(()=>{
     root.querySelector('nav [aria-current]')?.scrollIntoView({block:"nearest",inline:"nearest"});
   }
   function sharePlugin(){
-    const line="请阅读 https://raw.githubusercontent.com/lsm1103/Bro/main/install.md ，按文档在这台 Mac 上安装或升级布洛和当前应用的插件，校验安装包，保留原有数据，完成后打开布洛。授权、绑定和邀请由我确认。";
+    const line="请阅读 https://raw.githubusercontent.com/lsm1103/Bro/main/install.md ，识别我的操作系统，按对应步骤为当前应用安装或升级布洛，保留现有数据并验证安装结果。授权、绑定和邀请由我确认。";
     const box=area("",line,5);
     box.readOnly=true;
     const sheet=modal("分享布洛插件",stack(
       text("把这句话发给同事，让对方粘贴到 Codex、Claude Code 或 Antigravity 的对话里。"),
       field("安装说明",box,"只包含公开安装说明，不含你的身份、项目或邀请码。"),
-      muted("安装后可以从「附近的人」添加并核对号码。找不到人时，私下发八位邀请码，对方输入后你点同意即可。")
+      muted(data?.standalone?"安装后从附近的人添加并核对号码。":"安装后可以从「附近的人」添加并核对号码。找不到人时，私下发八位邀请码，对方输入后你点同意即可。")
     ),[strong("复制安装说明",async()=>{
       try{
         await navigator.clipboard.writeText(line);

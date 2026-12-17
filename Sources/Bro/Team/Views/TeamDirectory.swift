@@ -9,6 +9,8 @@ struct PeopleView: View {
     @State private var prompt: Prompt?
     @State private var initialized = false
 
+    @State private var sharingPlugin = false
+    private let installLine = "请阅读 https://raw.githubusercontent.com/lsm1103/Bro/main/install.md ，识别我的操作系统，按对应步骤为当前应用安装或升级布洛，保留现有数据并验证安装结果。授权、绑定和邀请由我确认。"
     @State private var enteringCode = false
     @State private var shortCode = ""
 
@@ -35,6 +37,30 @@ struct PeopleView: View {
                 BroDemoNotice()
                 preview
             } else {
+                HStack {
+                    Text("同事还没安装布洛？").teamCaption()
+                    Spacer()
+                    Button { sharingPlugin = true } label: {
+                        Label("分享插件", systemImage: "square.and.arrow.up")
+                    }
+                }
+                .sheet(isPresented: $sharingPlugin) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("分享布洛插件").font(.title2.bold())
+                        Text("让同事把下面这句话粘贴到 Codex、Claude Code 或 Antigravity。").teamCaption()
+                        Text(installLine).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        HStack {
+                            Spacer()
+                            Button("关闭") { sharingPlugin = false }.keyboardShortcut(.cancelAction)
+                            Button("复制安装说明") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(installLine, forType: .string)
+                                sharingPlugin = false
+                                model.announce("已复制安装说明")
+                            }.keyboardShortcut(.defaultAction)
+                        }
+                    }.padding(24).frame(width: 480)
+                }
                 if let host = model.setupHost { BroPluginNotice(host: host) }
                 if !bro.ready {
                     BroIdentityEditor(bro: bro, onboarding: true)

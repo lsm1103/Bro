@@ -19,7 +19,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 SWIFT = ROOT / "Sources/Bro/Updates"
 CODEX = Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
-OLD, NEW = "0.8.0", "0.8.1"
+OLD, NEW = "0.8.0", "0.8.2"
 
 
 def run(command, env=None, want=0, cwd=None):
