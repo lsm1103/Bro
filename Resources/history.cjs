@@ -96,9 +96,14 @@ function catalog() {
     db.close();
   }
 }
+function plainPath(p) {
+  if (process.platform !== "win32") return p;
+  if (p.startsWith("\\\\?\\UNC\\")) return "\\\\" + p.slice(8);
+  return p.startsWith("\\\\?\\") ? p.slice(4) : p;
+}
 function openThread(t) {
-  const root = fs.realpathSync(path.join(home, "sessions"));
-  const file = fs.realpathSync(t.file);
+  const root = plainPath(fs.realpathSync(path.join(home, "sessions")));
+  const file = plainPath(fs.realpathSync(t.file));
   if (
     !file.startsWith(root + path.sep) ||
     !file.endsWith(

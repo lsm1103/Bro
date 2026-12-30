@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { peer, bind, invite, wait } from "./helpers.js";
+import { peerAddress } from "../peers.js";
 test("双方确认、签名校验、创建者离线直连与撤销", async (t) => {
   const a = await peer(t, "甲"),
     b = await peer(t, "乙"),
@@ -48,4 +49,21 @@ test("旧版未核验名额保留在项目，不能取得项目权限", async (t
   a.online.delete(b.me.id);
   a.remove(p.id, b.me.id);
   assert.equal(a.reserved(b.me.id), false);
+});
+
+test("附近发现优先使用收到广播的 IPv4 来源地址", () => {
+  assert.equal(
+    peerAddress({
+      referer: { address: "192.0.2.10" },
+      addresses: ["198.51.100.20", "192.0.2.10"],
+    }),
+    "192.0.2.10",
+  );
+  assert.equal(
+    peerAddress({
+      referer: { address: "fe80::1" },
+      addresses: ["198.51.100.20", "fe80::1"],
+    }),
+    "198.51.100.20",
+  );
 });
