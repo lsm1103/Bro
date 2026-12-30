@@ -96,14 +96,13 @@ function catalog() {
     db.close();
   }
 }
-function plainPath(p) {
-  if (process.platform !== "win32") return p;
-  if (p.startsWith("\\\\?\\UNC\\")) return "\\\\" + p.slice(8);
-  return p.startsWith("\\\\?\\") ? p.slice(4) : p;
-}
+// Windows 用同一个系统接口解析目录与文件，兼容扩展路径和目录联接。
+// 先解析实际位置再校验范围，避免用去掉前缀后的另一个路径打开文件。
+const sessionPath =
+  process.platform === "win32" ? fs.realpathSync.native : fs.realpathSync;
 function openThread(t) {
-  const root = plainPath(fs.realpathSync(path.join(home, "sessions")));
-  const file = plainPath(fs.realpathSync(t.file));
+  const root = sessionPath(path.join(home, "sessions"));
+  const file = sessionPath(t.file);
   if (
     !file.startsWith(root + path.sep) ||
     !file.endsWith(

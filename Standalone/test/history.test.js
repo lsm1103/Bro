@@ -255,6 +255,22 @@ test(
       assert.equal(result.error, undefined);
       assert.equal(result.count, 1);
       assert.equal(result.skipped, 0);
+      // 相邻的同名前缀目录仍在授权范围外，即使文件名和对话 ID 都匹配。
+      const outside = path.join(home, "sessions-other", path.basename(file));
+      fs.mkdirSync(path.dirname(outside));
+      fs.copyFileSync(file, outside);
+      db.prepare("update threads set rollout_path=? where id=?").run(
+        path.toNamespacedPath(outside),
+        id,
+      );
+      assert.match(
+        run("historyImport", {
+          id: project.id,
+          project: "合成项目",
+          confirmed: "true",
+        }).error,
+        /没有可读取的对话正文/,
+      );
     } finally {
       db.close();
     }
