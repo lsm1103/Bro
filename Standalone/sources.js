@@ -38,11 +38,18 @@ export function describe(w, name, p) {
     sources: sources(w.s, name).map((d) => ({
       id: d.id,
       title: d.title || d.project,
-      type: d.folder ? "文件夹" : d.thread ? "Codex 对话" : "Codex 项目",
+      type: d.folder
+        ? "文件夹"
+        : d.thread
+          ? "Codex 对话"
+          : d.id.startsWith("a")
+            ? "Antigravity 项目"
+            : "Codex 项目",
       version: d.version,
       updated: d.updated,
       count: d.count,
       skipped: d.skipped,
+      contacts: d.contacts === true,
       live: !!d.live,
       partial: !!d.partial,
       warning: d.warning,
@@ -190,14 +197,16 @@ export function background(w) {
   };
   setInterval(() => tick().catch(() => {}), 30000).unref();
 }
-async function pick() {
+async function pick(inbox) {
   const [cmd, args] =
     process.platform === "darwin"
       ? [
           "osascript",
           [
             "-e",
-            'POSIX path of (choose folder with prompt "选择允许布洛持续读取的项目目录")',
+            inbox
+              ? 'POSIX path of (choose folder with prompt "选择布洛收件文件夹")'
+              : 'POSIX path of (choose folder with prompt "选择允许布洛持续读取的项目目录")',
           ],
         ]
       : process.platform === "win32"
@@ -223,6 +232,8 @@ async function pick() {
   }
 }
 export async function manageSources(w, host, f) {
+  if (f.kind === "historyPick")
+    return { path: await pick(f.display === "inbox") };
   const s = w.s,
     name = f.project,
     p = w.group(name),
@@ -232,7 +243,6 @@ export async function manageSources(w, host, f) {
     "项目已变化，请刷新",
   );
   const d = sources(s, name).find((x) => x.id === f.id);
-  if (f.kind === "historyPick") return { path: await pick() };
   if (f.kind === "historySimulate") {
     check(p && p.memberships[f.member] && f.member !== me && f.answer?.trim());
     const trace = [];
@@ -345,6 +355,7 @@ export async function manageSources(w, host, f) {
       );
     if (f.work) check(p && ["automatic", "review", "manual"].includes(f.work));
     authorize(w, x, p, (f.members || "").split(",").filter(Boolean));
+    if (f.audience !== undefined) x.contacts = f.audience === "all";
     if (f.work)
       s.policies[p.id] = {
         other: "deny",
@@ -370,7 +381,11 @@ export async function manageSources(w, host, f) {
       "资料已变化，请刷新",
     );
     if (f.kind === "historyCorrect") d.correction = f.body.trim();
-    else {
+    else if (f.kind === "historyContacts") {
+      check(f.audience === "all" && s.memories?.[d.id] === d);
+      d.contacts = true;
+      d.consent = id();
+    } else {
       check(f.kind === "historyDetach");
       fs.rmSync(path.join(w.store.dir, "CodexMemory", d.id + ".json"), {
         force: true,

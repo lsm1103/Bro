@@ -139,3 +139,7 @@ textarea.editor{resize:vertical;min-height:66px;max-height:43vh;line-height:1.65
 .source-entry{border-top:1px solid var(--rule);padding-top:14px;min-width:0}
 .source-entry .source-ok{color:var(--accentText);font-size:13px;margin:4px 0 0}
 .source-entry .spread,.source-panel .row{flex-wrap:wrap}
+.console .message-count,.console nav button.unread .status{font-size:12px;font-variant-numeric:tabular-nums;font-weight:600;line-height:18px;min-width:18px;padding:0 5px;border-radius:10px;text-align:center;color:var(--accentText);background:color-mix(in srgb,var(--accentText) 12%,transparent)}
+.console .working-ring{width:12px;height:12px;border:1.5px solid currentColor;border-right-color:transparent;border-radius:50%;opacity:.72;animation:bro-working 1s linear infinite}
+@keyframes bro-working{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.console .working-ring{animation:none}}

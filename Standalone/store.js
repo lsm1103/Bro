@@ -13,6 +13,8 @@ export function atomic(file, data) {
     fs.rmSync(tmp, { force: true });
   }
 }
+// 标记文件只保存未读数或工作状态。宿主枚举工具时不读取工作区正文。
+export const sidebarMarker = (dir) => path.join(dir, "codex-unread");
 export class Store {
   constructor(dir, provider = "codex") {
     this.dir = dir;
@@ -60,6 +62,52 @@ export class Store {
     for (const p of this.s.net.projects)
       if (!this.s.local.includes(label(p))) this.s.local.push(label(p));
     atomic(this.file, JSON.stringify(this.s));
+    const logs = this.s.logs;
+    const unread = logs.filter((row) => row.unread);
+    const working =
+      logs.some((row) => row.status === "处理中") ||
+      this.s.sessions.some(
+        (session) =>
+          session.workspace !== "demo" && session.turns.at(-1)?.pending,
+      );
+    const signature = [working, unread.length, unread[0]?.unread].join(":");
+    if (signature !== this.inboxSignature) {
+      this.inboxSignature = signature;
+      this.inboxVersion = id();
+      this.working = working;
+      for (const wake of this.inboxWaiters) wake();
+    }
+    const signal = !this.s.managed.codex
+      ? ""
+      : unread.length
+        ? String(Math.min(100, unread.length))
+        : working
+          ? "busy"
+          : "";
+    if (signal === this.sidebarSignal) return;
+    try {
+      const file = sidebarMarker(this.dir);
+      if (signal) atomic(file, signal);
+      else fs.rmSync(file, { force: true });
+      this.sidebarSignal = signal;
+    } catch {
+      // 消息已保存，提示文件失败时下次保存再同步。
+      this.sidebarSignal = undefined;
+    }
+  }
+  inboxWaiters = new Set();
+  waitForInbox(version) {
+    if (version !== this.inboxVersion) return { changed: true };
+    if (this.inboxWaiters.size >= 32) return { changed: false };
+    return new Promise((resolve) => {
+      const wake = () => {
+        clearTimeout(timer);
+        this.inboxWaiters.delete(wake);
+        resolve({ changed: version !== this.inboxVersion });
+      };
+      const timer = setTimeout(wake, 8000);
+      this.inboxWaiters.add(wake);
+    });
   }
   removeProjectData(name, pid) {
     const s = this.s;
@@ -70,11 +118,9 @@ export class Store {
           force: true,
         });
     s.inputs = (s.inputs || []).filter((x) => x.project !== name);
-    const memory = Object.values(s.memories || {}).find(
-      (d) => d.project === name,
-    );
-    if (memory) {
-      check(/^p[0-9a-f]{64}$/.test(memory.id), "项目记忆标识无效");
+    for (const memory of Object.values(s.memories || {})) {
+      if (memory.project !== name) continue;
+      check(/^[pa][0-9a-f]{64}$/.test(memory.id), "项目记忆标识无效");
       const root = path.join(this.dir, "CodexMemory");
       if (fs.existsSync(root)) {
         check(fs.lstatSync(root).isDirectory(), "请检查本机项目记忆目录");

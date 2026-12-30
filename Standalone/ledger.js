@@ -359,6 +359,8 @@ export class Ledger {
     }
     return {
       delayed: true,
+      acceptsDocuments:
+        !!this.s.links[m].bindingID && !!this.acceptsDocuments?.(),
       receipt: id(),
       person: this.me,
       bindingID: this.s.links[m].bindingID,

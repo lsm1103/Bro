@@ -1,5 +1,28 @@
 "use strict";
 window.broLocalPanel = (() => {
+  if (window.broSidecar) {
+    const token =
+      window.__ANTIGRAVITY_SIDECAR_CONFIG__?.token ??
+      new URLSearchParams(
+        window.__ANTIGRAVITY_SIDECAR_SEARCH__ || location.search,
+      ).get("token");
+    return async (name, args) => {
+      const response = await fetch("/api", {
+        method: "POST",
+        redirect: "error",
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Sidecar-Token": token || "",
+        },
+        body: JSON.stringify({ name, arguments: args }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.error)
+        throw new Error(result.error || "请从 Antigravity 重新打开布洛");
+      return result;
+    };
+  }
   const secret = location.hash.slice(1);
   const independent = /^\/(workspace|thread|directory)$/.test(
     location.pathname,

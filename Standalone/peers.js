@@ -480,6 +480,7 @@ export class Peers extends Ledger {
         throw e;
       }
       l.delayed = a.delayed === true;
+      l.acceptsDocuments = a.acceptsDocuments === true;
       l.remote = key;
       l.scopes = a.mesh.scopes;
       l.send("delivered", a.receipt);
@@ -598,6 +599,7 @@ export class Peers extends Ledger {
     const q = {
       id: options.id || id(),
       previous: options.previous,
+      documentTitle: options.documentTitle,
       delayed: !!l.delayed && !!options.delayed,
       from: this.me.id,
       to: m,

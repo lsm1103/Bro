@@ -20,9 +20,9 @@
           "visibility": [
             "app"
           ],
-          "resourceUri": "ui://bro/v0.8.9/workspace.html"
+          "resourceUri": "ui://bro/v0.9.0/workspace.html"
         },
-        "openai/outputTemplate": "ui://bro/v0.8.9/workspace.html",
+        "openai/outputTemplate": "ui://bro/v0.9.0/workspace.html",
         "openai/ui": {
           "entrypoints": [
             {
@@ -61,9 +61,9 @@
           "visibility": [
             "app"
           ],
-          "resourceUri": "ui://bro/v0.8.9/thread.html"
+          "resourceUri": "ui://bro/v0.9.0/thread.html"
         },
-        "openai/outputTemplate": "ui://bro/v0.8.9/thread.html",
+        "openai/outputTemplate": "ui://bro/v0.9.0/thread.html",
         "openai/ui": {
           "entrypoints": [
             {
@@ -660,7 +660,7 @@
     {
       "name": "bro_ask",
       "title": "向布洛提问",
-      "description": "pending=true 表示已受理，不要重发。当前对话主持，只发必要的子问题。direct 本轮明确点名一人。联系人直问可省略项目，未绑定成员只问共同项目。auto 限允许自主咨询的项目。discuss 明确邀请两三人同题。每轮独立选择项目。",
+      "description": "pending=true 表示已受理，不要重发。当前对话主持，只发必要的子问题。direct 本轮明确点名一人。联系人直问可省略项目，未绑定成员只问共同项目。auto 限允许自主咨询的项目。discuss 明确邀请两三人同题。每轮独立选择项目。仅在用户明确要求投递文档时，给 acceptsDocuments=true 的已绑定联系人用 direct、无 project，填写 documentTitle 和正文 question。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -712,9 +712,15 @@
                   "minLength": 1,
                   "maxLength": 160
                 },
+                "documentTitle": {
+                  "type": "string",
+                  "description": "仅用于明确投递，接收端将正文新建为纯文本文件",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
                 "question": {
                   "type": "string",
-                  "description": "可单独发给这位同事的子问题",
+                  "description": "可单独发给这位同事的子问题，或明确投递的文档正文",
                   "minLength": 1,
                   "maxLength": 2000
                 }
@@ -745,9 +751,9 @@
             "model",
             "app"
           ],
-          "resourceUri": "ui://bro/v0.8.9/answer.html"
+          "resourceUri": "ui://bro/v0.9.0/answer.html"
         },
-        "openai/outputTemplate": "ui://bro/v0.8.9/answer.html"
+        "openai/outputTemplate": "ui://bro/v0.9.0/answer.html"
       }
     },
     {
@@ -831,9 +837,9 @@
             "model",
             "app"
           ],
-          "resourceUri": "ui://bro/v0.8.9/answer.html"
+          "resourceUri": "ui://bro/v0.9.0/answer.html"
         },
-        "openai/outputTemplate": "ui://bro/v0.8.9/answer.html"
+        "openai/outputTemplate": "ui://bro/v0.9.0/answer.html"
       }
     },
     {
@@ -929,9 +935,9 @@
             "model",
             "app"
           ],
-          "resourceUri": "ui://bro/v0.8.9/thread.html"
+          "resourceUri": "ui://bro/v0.9.0/thread.html"
         },
-        "openai/outputTemplate": "ui://bro/v0.8.9/thread.html"
+        "openai/outputTemplate": "ui://bro/v0.9.0/thread.html"
       }
     },
     {
@@ -1023,7 +1029,7 @@
   ],
   "resources": [
     {
-      "uri": "ui://bro/v0.8.9/workspace.html",
+      "uri": "ui://bro/v0.9.0/workspace.html",
       "name": "布洛",
       "mimeType": "text/html;profile=mcp-app",
       "_meta": {
@@ -1044,7 +1050,7 @@
       }
     },
     {
-      "uri": "ui://bro/v0.8.9/thread.html",
+      "uri": "ui://bro/v0.9.0/thread.html",
       "name": "本次协作",
       "mimeType": "text/html;profile=mcp-app",
       "_meta": {
@@ -1065,7 +1071,7 @@
       }
     },
     {
-      "uri": "ui://bro/v0.8.9/answer.html",
+      "uri": "ui://bro/v0.9.0/answer.html",
       "name": "布洛答复",
       "mimeType": "text/html;profile=mcp-app",
       "_meta": {

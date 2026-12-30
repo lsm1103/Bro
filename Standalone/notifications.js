@@ -3,7 +3,11 @@ import { execFile } from "node:child_process";
 export const codexWorkspace = "codex://mcp-app/bro@bro-local/bro_workspace";
 export function reviewTarget(service, host, id, localPage) {
   const managed = service.s.managed;
-  if (!service.waiting.has(id)) return;
+  if (
+    !service.waiting.has(id) &&
+    !service.s.logs?.some((a) => a.id === id && a.unread)
+  )
+    return;
   if (managed.codex && (host === "codex" || !managed[host])) {
     service.reviewFocus = { id, nonce: crypto.randomUUID() };
     return codexWorkspace + "?review=" + service.reviewFocus.nonce;
@@ -16,7 +20,10 @@ export function reviewTarget(service, host, id, localPage) {
 export function focusReview(service, host, result) {
   const focus = service.reviewFocus;
   if (host === "codex" && focus && result?.managed && result.audit) {
-    if (service.waiting.has(focus.id)) {
+    if (
+      service.waiting.has(focus.id) ||
+      service.s.logs?.some((a) => a.id === focus.id && a.unread)
+    ) {
       result.focus = focus.id;
       result.focusNonce = focus.nonce;
     } else delete service.reviewFocus;
@@ -24,9 +31,19 @@ export function focusReview(service, host, result) {
   return result;
 }
 
-export function notifyReview(open) {
-  const title = "布洛有一条待确认的咨询",
-    body = "点击查看问题，选择资料或回复。";
+export function notifyReview(open, kind = "review") {
+  const title =
+      kind === "reply"
+        ? "布洛收到新回复"
+        : kind === "document"
+          ? "布洛收到文档投递"
+          : kind === "incoming"
+            ? "布洛收到新问题"
+            : "布洛有一条待确认的咨询",
+    body =
+      kind === "review"
+        ? "点击查看问题，选择资料或回复。"
+        : "打开布洛查看消息。";
   const run = (file, args) =>
     execFile(
       file,
@@ -36,6 +53,12 @@ export function notifyReview(open) {
         if (!err && text.trim() === "open") open().catch(() => {});
       },
     );
+  // 普通消息用非阻塞通知，内容固定，不在锁屏上显示姓名或问题。
+  if (process.platform === "darwin" && kind !== "review")
+    return run("/usr/bin/osascript", [
+      "-e",
+      'display notification "' + body + '" with title "' + title + '"',
+    ]);
   if (process.platform === "darwin")
     return run("/usr/bin/osascript", [
       "-e",

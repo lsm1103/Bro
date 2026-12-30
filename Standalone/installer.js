@@ -65,6 +65,7 @@ function prepare(host) {
           description,
           author,
           version,
+          displayName: claude ? undefined : "布洛",
           logo: claude ? undefined : "assets/logo.png",
         },
   );
@@ -80,7 +81,34 @@ function prepare(host) {
       skill
         .split("用户要看本次协作时，")[0]
         .replaceAll("Codex", claude ? "Claude Code" : "Antigravity") +
-      "用户要看协作时用 bro_session。管理工作区时调用 bro_open，绑定、邀请、授权和核对码都由本人处理。\n";
+      "用户要看协作时用 bro_session。绑定、邀请、授权和核对码都由本人处理。\n";
+  if (claude) skill += "管理工作区时调用 bro_open。\n";
+  if (host === "antigravity") {
+    skill +=
+      "桌面端可从左侧栏「布洛」管理工作区。若没有入口，调用 bro_open 打开本机管理页。\n";
+    write("sidecars/workspace/sidecar.json", {
+      command: process.execPath,
+      args: [
+        "../../bro.cjs",
+        "sidecar",
+        host,
+        ...(process.env.BRO_HOME ? [dir] : []),
+      ],
+      display_name: "布洛",
+      description: "管理联系人、项目记忆与共享授权",
+      has_web_ui: true,
+      ui_config: {
+        display_name: "布洛",
+        views: [
+          {
+            path: "/",
+            entrypoint: "SIDECAR_UI_ENTRYPOINT_SIDEBAR",
+            title: "布洛",
+          },
+        ],
+      },
+    });
+  }
   write("skills/bro/SKILL.md", skill);
   const root = claude ? "${CLAUDE_PLUGIN_ROOT}" : "${PLUGIN_ROOT}";
   const server = {

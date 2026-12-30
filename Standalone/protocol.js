@@ -1,4 +1,6 @@
 import Ajv from "ajv";
+import fs from "node:fs";
+import { sidebarMarker } from "./store.js";
 import { createInterface } from "node:readline";
 import { check, pin } from "./identity.js";
 import source from "./contract.json" with { type: "json" };
@@ -37,7 +39,13 @@ export function html(view, local = false, readonly = false) {
   const styles =
     files["ui/style.css"] + (manage ? "\n" + files["ui/manage.css"] : "");
   const scripts =
-    (local ? files.local + "\n" : "") +
+    (local
+      ? "window.broSidecar = " +
+        (local === "antigravity") +
+        ";\n" +
+        files.local +
+        "\n"
+      : "") +
     files["ui/app.js"] +
     (manage ? "\n" + files["ui/manage.js"] : "");
   return files["ui/index.html"]
@@ -82,10 +90,59 @@ export async function invoke(service, { host, scope, name, args }) {
     name === "bro_ask" ? 50000 : 0,
   );
 }
-export function serve(host, call) {
+export function serve(host, call, dir) {
   const codex = host === "codex",
     list = codex ? tools : publicTools;
   const write = (x) => process.stdout.write(JSON.stringify(x) + "\n");
+  const marker =
+    codex && !process.env.BRO_NO_RECURSION ? sidebarMarker(dir) : null;
+  function suffix() {
+    if (!marker) return "";
+    try {
+      const signal = fs.readFileSync(marker, "utf8");
+      if (signal === "busy") return " ⋯";
+      if (signal === "") return " · 1"; // 旧版空文件代表有未读。
+      if (/^[1-9]\d?$/.test(signal)) return " · " + signal;
+      if (signal === "100") return " · 99+";
+    } catch {
+      /* 正常状态不保存标记 */
+    }
+    return "";
+  }
+  let previous = suffix(),
+    watcher;
+  function onChange() {
+    const next = suffix();
+    if (next === previous) return;
+    previous = next;
+    write({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+  }
+  function watch() {
+    // 监听父目录以支持标记文件的原子替换，目录未建立时退回定时检查。
+    function fallback() {
+      watcher?.close();
+      const timer = setInterval(onChange, 1000).unref();
+      watcher = { close: () => clearInterval(timer) };
+    }
+    try {
+      watcher = fs.watch(dir, { persistent: false }, (_, file) => {
+        if (!file || file === "codex-unread") onChange();
+      });
+      watcher.on("error", fallback);
+    } catch {
+      fallback();
+    }
+    onChange();
+  }
+  function catalog() {
+    previous = suffix();
+    if (!previous) return list;
+    return list.map((tool) => {
+      if (tool.name !== "bro_workspace") return tool;
+      const title = tool.title + previous;
+      return { ...tool, title, annotations: { ...tool.annotations, title } };
+    });
+  }
   async function dispatch({ id, method, params = {} }) {
     if (method === "initialize")
       return {
@@ -98,10 +155,12 @@ export function serve(host, call) {
           ? params.protocolVersion
           : "2025-11-25",
         serverInfo: { name: "bro", title: "布洛", version },
-        capabilities: codex ? { tools: {}, resources: {} } : { tools: {} },
+        capabilities: codex
+          ? { tools: { listChanged: true }, resources: {} }
+          : { tools: {} },
       };
     if (method === "ping") return {};
-    if (method === "tools/list") return { tools: list };
+    if (method === "tools/list") return { tools: catalog() };
     if (method === "resources/list")
       return { resources: codex ? resources : [] };
     if (method === "resources/templates/list") return { resourceTemplates: [] };
@@ -145,13 +204,19 @@ export function serve(host, call) {
       return { isError: true, content: [{ type: "text", text: e.message }] };
     }
   }
-  createInterface({ input: process.stdin }).on("line", (line) => {
+  const input = createInterface({ input: process.stdin });
+  input.once("close", () => {
+    watcher?.close();
+  });
+  input.on("line", (line) => {
     let req;
     try {
       req = JSON.parse(line);
     } catch {
       return;
     }
+    if (req?.method === "notifications/initialized" && marker && !watcher)
+      watch();
     if (req?.id === undefined) return;
     dispatch(req).then(
       (result) => write({ jsonrpc: "2.0", id: req.id, result }),

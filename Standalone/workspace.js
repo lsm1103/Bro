@@ -9,6 +9,7 @@ import { manageHistory, matchMemory } from "./history.js";
 import { line, person } from "./ledger.js";
 import { id, check, uuid, pin } from "./identity.js";
 import { now, label } from "./store.js";
+import { deliveryFolder, validateDocument } from "./delivery.js";
 import { adapters } from "./acp.js";
 export const fields = {
   identity: "个人介绍",
@@ -108,6 +109,8 @@ export class Workspace {
       online: m.id === me.id || net.ready(m.id, pid),
       awaitingVerification: net.reserved(m.id, pid),
       bound: !!l.links[m.id]?.bindingID,
+      acceptsDocuments:
+        net.ready(m.id) && !!net.online.get(m.id)?.acceptsDocuments,
       projects: net.common(m.id).map(label),
     });
     return {
@@ -199,6 +202,41 @@ export class Workspace {
         active: this.active(g),
         reason: g.revoked ? "已撤销" : "成员资格或文档已变化",
       })),
+      notifications: s.notifications !== false,
+      deliveryFolder: s.deliveryFolder?.root || "",
+      setupStep: s.setupStep,
+      inboxVersion: this.store.inboxVersion,
+      working: this.store.working,
+      unread: s.logs.filter((a) => a.unread).length,
+      inbox: s.logs
+        .filter((a) => a.unread || a.pending)
+        .sort((a, b) => Number(!!b.pending) - Number(!!a.pending))
+        .slice(0, 80)
+        .map(
+          ({
+            id,
+            direction,
+            person,
+            question,
+            date,
+            status,
+            pending,
+            setup,
+            unread,
+            documentTitle,
+          }) => ({
+            id,
+            direction,
+            person,
+            documentTitle,
+            question: (question || "").slice(0, 160),
+            date,
+            status,
+            pending,
+            setup,
+            unread,
+          }),
+        ),
       audit: this.audit().items,
       auditTotal: s.logs.length,
       waiting: this.waiting.size,
@@ -247,10 +285,13 @@ export class Workspace {
     if (op === "state") return this.state(host);
     if (op === "connect") {
       s.managed[host] = true;
+      if (s.deliveryFolder) n.changed();
       this.store.save();
       return this.state(host);
     }
     check(s.managed[host] && context === this.context, "工作区已变化，请刷新");
+    if (op === "detail" && f.kind === "watchInbox")
+      return this.store.waitForInbox(f.value);
     if (op === "detail") return this.detail(f);
     const p = this.group(f.project);
     const group = () => {
@@ -260,6 +301,7 @@ export class Workspace {
     switch (op) {
       case "disconnect":
         s.managed[host] = false;
+        if (s.deliveryFolder) n.changed();
         this.context = id();
         break;
       case "profile": {
@@ -269,6 +311,7 @@ export class Workspace {
           broName: f.broName.trim(),
         };
         check(person(value), "请填写姓名和布洛名，每项最多 24 字");
+        if (!person(n.me) && f.kind === "onboarding") s.setupStep = 2;
         Object.assign(n.me, value);
         l.visible = f.visible === "true";
         for (const g of l.projects.filter((g) => g.ownerID === n.me.id))
@@ -288,6 +331,7 @@ export class Workspace {
         break;
       case "pause":
         s.paused = enabled;
+        if (s.deliveryFolder) n.changed();
         break;
       case "provider":
         check(Object.hasOwn(adapters, f.provider));
@@ -295,6 +339,70 @@ export class Workspace {
         else s.provider = f.provider;
         break;
       case "update":
+        if (f.kind === "documentInbox") {
+          if (enabled) {
+            check(f.confirmed === "true", "请先确认收件文件夹");
+            s.deliveryFolder = deliveryFolder(f.value);
+          } else delete s.deliveryFolder;
+          n.changed();
+          break;
+        }
+        if (f.kind === "sendDocument") {
+          check(f.confirmed === "true" && uuid(m) && uuid(f.previous));
+          validateDocument(f.title, f.answer);
+          return this.chat(
+            host,
+            "delivery:" + f.previous,
+            "ask",
+            {
+              mode: "direct",
+              requestId: f.previous,
+              questions: [
+                { id: "bro." + m, question: f.answer, documentTitle: f.title },
+              ],
+            },
+            5000,
+          );
+        }
+        if (f.kind === "setupBasics") {
+          check(
+            s.setupStep === 2 && person(n.me) && f.confirmed === "true",
+            "请重新打开引导",
+          );
+          const entries = [
+            ["job", f.value?.trim()],
+            ["skills", f.summary?.trim()],
+            ["time", enabled],
+          ];
+          const chosen = entries.filter(([, value]) => value);
+          check(
+            chosen.every(
+              ([k, v]) => !s.fields[k] && (k === "time" || v.length <= 1000),
+            ),
+            "资料有变化，请在共享授权里调整",
+          );
+          for (const [key, v] of chosen)
+            s.fields[key] = {
+              value: key === "time" ? "" : v,
+              audience: "all",
+              members: {},
+            };
+          s.setupStep = 3;
+          break;
+        }
+        if (f.kind === "setupDone") {
+          delete s.setupStep;
+          break;
+        }
+        if (f.kind === "notifications") {
+          s.notifications = enabled;
+          break;
+        }
+        if (f.kind === "readMessages") {
+          const seen = new Set(f.value.split(",").filter(uuid));
+          for (const row of s.logs) if (seen.has(row.unread)) delete row.unread;
+          break;
+        }
         if (
           [
             "historyAlias",
@@ -304,6 +412,7 @@ export class Workspace {
             "historyPick",
             "historyRefresh",
             "historyAttach",
+            "historyContacts",
             "historyDetach",
           ].includes(f.kind)
         )

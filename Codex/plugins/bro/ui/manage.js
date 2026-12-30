@@ -1,5 +1,5 @@
 "use strict";
-// 只嵌入 Codex 左栏的管理页。会话卡片和浏览器备用分栏不含写操作。
+// 供已验证的本机管理页、Codex 和 Antigravity 使用。会话卡片和浏览器备用分栏不含写操作。
 window.broConsole=(()=>{
   Object.assign(paths,{
     projects:"M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm0 3h18",
@@ -55,7 +55,7 @@ window.broConsole=(()=>{
     clearInterval(timer);timer=null;
     if(dialog){
       const prev=dialog;dialog=null;prev.close();prev.remove();
-      setTimeout(()=>{if(data?.managed&&data.audit)offerSetup(data)},0);
+      setTimeout(()=>{if(data?.managed&&data.audit){refresh();offerSetup(data)}},0);
     }
   }
   let editing=null;
@@ -122,7 +122,7 @@ window.broConsole=(()=>{
       for(let i=0;i<60;i++){
         if(!connecting)return;
         const next=await call("bro_inspect",{op:"state"});
-        if(next.managed){draw(next);return}
+        if(next.managed){draw(next);if(!next.profile.ready)profileForm();return}
         if(!next.pending)break;
         await new Promise(resolve=>setTimeout(resolve,1200));
       }
@@ -153,29 +153,38 @@ window.broConsole=(()=>{
   }
   function page(d){
     if(!d.managed){
-      const block=empty("启用这台电脑的布洛","添加联系人、加入项目和管理知识。个人资料默认不共享。",
+      const block=empty("欢迎使用布洛","连接本机工作区后，先设置名字，再选同事可以问你的资料和项目。",
         strong("连接我的工作区",connect,"open"));
       block.append(muted("允许当前插件管理本机工作区，可随时关闭。"),action("分享插件",sharePlugin,"copy"));
       return el("div","workspace console",block);
     }
     if(d.consoleVersion!==8||!d.profile)return empty("请更新布洛插件","更新后请重新打开管理页。",action("刷新",refresh,"refresh"));
-    setTimeout(()=>{if(data===d)offerSetup(d)},0);
+    setTimeout(()=>{if(data===d){offerSetup(d);watchInbox()}},0);
     const t=d.profile, waiting=d.invitations.filter(i=>i.incoming).length;
     const counts={team:d.contacts.length,projects:d.projects.length,knowledge:d.knowledge.length,
-                  grants:d.grants.filter(g=>g.active).length+d.personalFields.filter(f=>f.audience!=="none").length,audit:d.auditTotal};
+                  grants:d.projects.filter(p=>p.sources?.some(x=>x.contacts)).length+d.grants.filter(g=>g.active).length+d.personalFields.filter(f=>f.audience!=="none").length,audit:d.auditTotal};
+    const messages=action("消息",inbox,"inbox");
+    if(d.unread){
+      messages.append(el("span","message-count",String(d.unread)));
+      messages.setAttribute("aria-label","消息 · "+d.unread);
+    }else if(d.working){
+      messages.append(el("span","working-ring"));
+      messages.title="正在处理问答";
+      messages.setAttribute("aria-label","消息 · 处理中");
+    }
     const brand=el("img");brand.src=document.querySelector("link[rel=icon]").href;brand.alt="";
     const header=el("div","toolbar",
       el("div","brand",brand,"布洛",t.name?el("span","team-label",t.name):null),
       row(t.ready?badge(!t.running?"未连接":t.paused?"已暂停回答":"局域网在线",t.running&&!t.paused?"on":""):badge("本机工作区"),
-        d.waiting?strong(d.waiting+" 待回复",()=>choose("audit","pending"),"inbox"):null,
+        messages,
         action("分享插件",sharePlugin,"copy"),action("刷新",refresh,"refresh","icon")));
     const nav=el("nav");nav.setAttribute("aria-label","工作区导航");
     for(const [k,title] of Object.entries(labels)){
       if(k==="knowledge"||k==="settings")nav.append(el("div","divider"));
       const b=action(title,()=>choose(k),k,k===pageKey?"active":"");
       if(k===pageKey)b.setAttribute("aria-current","page");
-      const pending=k==="audit"?d.waiting:k==="team"?d.requests.length:k==="projects"?waiting:0;
-      if(pending)b.append(badge(pending,"on"));
+      const pending=k==="audit"?d.unread||d.waiting:k==="team"?d.requests.length:k==="projects"?waiting:0;
+      if(pending){b.append(badge(pending,"on"));if(k==="audit"&&d.unread)b.classList.add("unread")}
       else if(k in counts)b.append(el("span","total",counts[k]));
       nav.append(b);
     }
@@ -183,8 +192,10 @@ window.broConsole=(()=>{
     compact.classList.add("compact-nav");compact.setAttribute("aria-label","切换工作区页面");
     compact.onchange=()=>choose(compact.value);
     const main=el("section","grow pane");
-    if(t.ready&&pageKey==="team"&&!d.contacts.length&&!d.waiting&&d.personalFields.every(f=>f.audience==="none"&&!f.value))
-      main.append(el("div","nudge",lead("个人资料默认保密","可以先添加联系人，等有人问起再填写。"),action("去共享授权",()=>choose("grants","personal"))));
+    if(d.setupStep)main.append(el("div","nudge",lead("继续初次设置",d.setupStep===2?"选择愿意分享的资料":"选择同事可以问的项目"),
+      action("继续",d.setupStep===2?welcome:()=>catalogForm("start")),action("结束引导",()=>change("update",{kind:"setupDone"}))));
+    else if(t.ready&&pageKey==="team"&&!d.contacts.length&&!d.waiting&&!d.projects.some(p=>p.sources.some(x=>x.contacts)))
+      main.append(el("div","nudge",lead("让同事知道能问什么","可以先选好项目，绑定联系人后就能问进度。"),action("选择项目",()=>catalogForm("start"))));
     if(t.issue)main.append(el("div","warning",t.issue));
     if(!t.ready&&pageKey!=="agents")main.append(el("div","nudge",lead("还没有设置名字","保存后可以在局域网添加联系人。"),action("去设置",()=>choose("agents"))));
     if(d.requests.length&&pageKey!=="team")main.append(el("div","nudge",lead("有联系人申请","查看申请人和处理进度。"),action("查看",()=>choose("team"))));
@@ -230,9 +241,9 @@ window.broConsole=(()=>{
     const name=entry("同事怎么称呼你",t.name,24);
     const alias=entry("例如，小布",t.broName,24);
     const [label,visible]=check("允许附近的人发现我",t.ready&&t.visible);
-    const save=()=>change("profile",{name:name.value,broName:alias.value||name.value.trim().slice(0,20)+"的布洛",visible:visible.checked},
+    const save=()=>change("profile",{kind:t.ready?"edit":"onboarding",name:name.value,broName:alias.value.trim()||name.value.trim().slice(0,20)+"的布洛",visible:visible.checked},
       "已保存我的布洛",!t.ready?()=>{choose("team");welcome()}:null);
-    modal(t.ready?"修改名片":"设置我的布洛",stack(field("你的名字",name),field("布洛名字",alias,"可留空，默认用你的名字生成。"),
+    modal(t.ready?"修改名片":"1 / 3　怎么称呼你？",stack(field("你的名字",name),field("布洛名字",alias,"可留空，默认用你的名字生成。"),
       label,muted("开启后，同一局域网能看到两个名字。个人资料需要单独授权。你也可以保持隐身，主动添加附近的人。")),
       [strong(t.ready?"保存":"保存并继续",save)]);
   }
@@ -304,6 +315,18 @@ window.broConsole=(()=>{
         catch{box.focus();box.select();error("已选中，请按 ⌘C 复制。")}
       },"copy")],"完成");
   }
+  function sendDocument(m){
+    const title=entry("文档标题","",80),body=area("填写准备交给对方的正文","",8,2000);
+    const request=crypto.randomUUID();
+    modal("投递给 "+m.name,stack(field("标题",title),field("正文",body,"最多 2000 字。只发送这里填写的内容。"),
+      muted("发送后会在对方的收件文件夹新建一个纯文本文件。无法撤回。")),
+      [strong("发送文档",async()=>{
+        if(!title.value.trim()||!body.value.trim())return error("请填写标题和正文。");
+        const result=await historyRequest("sendDocument",{id:m.id,previous:request,title:title.value.trim(),answer:body.value,confirmed:"true"});
+        close();await refresh();
+        notify(result.replies?.[0]?.text||(result.pending?"正在投递，可在消息里查看回执。":"没有收到投递回执，请先和对方核实。"));
+      })]);
+  }
   function contactDetail(m){
     const projects=data.projects.filter(p=>p.memberIDs.includes(m.id));
     const shared=projects.map(p=>{
@@ -314,6 +337,7 @@ window.broConsole=(()=>{
     const unbind=()=>confirmation("解除与 "+m.name+" 的绑定？","私人提问和给此人的定向个人授权将停止。共同项目和项目内的授权继续保留。","解除绑定",
       ()=>change("unbind",{id:m.id},"已解除联系人绑定"),true);
     modal(m.name,stack(row(avatar(m.name,m.id),lead(m.broName,m.online?"在线":"离线")),
+       m.bound?spread(lead("文档收件",m.acceptsDocuments?"可投递纯文本文档":"对方离线或未开启收件"),m.acceptsDocuments?action("投递文档",()=>sendDocument(m)):null):null,
        el("h3","","共同项目"),...(shared.length?shared:[muted("还没有共同项目。")]),
        !m.bound?text("等待旧版联系人升级并重新连接。"):null),
        [...(m.bound?[danger("解除绑定",unbind)]:[]),action("个人授权",()=>{close();choose("grants","personal")})],"关闭");
@@ -388,7 +412,8 @@ window.broConsole=(()=>{
       return change("project",{project:title.value},"已创建本机项目",()=>choose("projects","all",title.value.trim()));
     };
     title.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)save()};
-    modal("新建项目",field("项目名称",title,"新项目只有你自己。邀请联系人并得到确认后，对方才会加入。"),[strong("创建",save)]);
+    modal("新建项目",stack(field("项目名称",title,"新项目只有你自己。邀请联系人并得到确认后，对方才会加入。"),
+      row(action("从 Antigravity 导入",()=>catalogForm("antigravity"),"projects"),action("从 Codex 导入",()=>catalogForm(),"projects"))),[strong("创建",save)]);
   }
   function inviteForm(p){
     const pending=data.invitations.filter(i=>!i.incoming&&i.projectID===p.id);
@@ -415,23 +440,25 @@ window.broConsole=(()=>{
     const context=activeContext;
     const result=await call("bro_manage",{op:"update",context,workspace:"personal",fields:{kind,...fields}});
     if(context!==activeContext)throw Error("工作区已变化");
+    if(kind==="historyList"&&fields.display==="antigravity"&&result.provider!=="antigravity")
+      throw Error("当前布洛后台不支持 Antigravity 项目，请更新已安装的布洛插件并重新打开。");
     return result;
   }
   async function memories(){
     const saved=await historyRequest("historySaved");
-    const list=stack(text("只读取你选择的本机 Codex 对话。项目记忆与原话索引保存在本机，默认不用于同事问答。"));
-    const importBtn=strong("选择 Codex 项目",()=>catalogForm(saved.projects));
+    const list=stack(text("只读取你选择的本机项目对话。项目记忆与原话索引保存在本机，默认不用于同事问答。"));
+    list.append(row(action("选择 Antigravity 项目",()=>catalogForm("antigravity")),action("选择 Codex 项目",()=>catalogForm())));
     for(const d of saved.projects){
       const p=current(d.project);
       const controls=row(action("查看记忆和索引",()=>memoryView(d)));
       const doc=p?.sources?.find(x=>x.id===d.id);
       if(doc)controls.append(action("资料与授权",()=>configure(p,doc)));
-      controls.append(danger("移除",()=>confirmation("移除这份记忆？","删除布洛的本地记忆和索引，保留项目和 Codex 原对话。","移除",async()=>{
+      controls.append(danger("移除",()=>confirmation("移除这份记忆？","删除布洛的本地记忆和索引，保留项目和原对话。","移除",async()=>{
         await historyRequest("historyForget",{id:d.id,confirmed:"true"});await memories();
       },true)));
-      list.append(el("section","policy",lead(d.project,d.count+" 条对话 · "+(d.enabled?"项目问答已开启":"仅自己可见")+(d.skipped?" · "+d.skipped+" 条未能读取":"")),controls));
+      list.append(el("section","policy",lead(d.project,d.provider+" · "+d.count+" 条对话 · "+(d.enabled?"项目问答已开启":"仅自己可见")+(d.skipped?" · "+d.skipped+" 条未能读取":"")),controls));
     }
-    modal("Codex 项目记忆",list,[importBtn],"完成");
+    modal("项目记忆",list,[],"完成");
   }
   async function memoryView(d){
     const doc=await historyRequest("historyView",{id:d.id});
@@ -440,45 +467,74 @@ window.broConsole=(()=>{
       if(!question.value.trim())return error("请输入想核对的内容。");
       answer.value=(await historyRequest("historyQuote",{id:d.id,answer:question.value})).body||"没有找到相关原话。";
     };
+    if(!doc.threads.length)return modal(d.project+" · 项目记忆",text("暂无可用对话。添加对话后，可在项目中点「更新记忆」。"),[action("返回记忆列表",memories)],"关闭");
     const index=select(doc.threads.map(t=>[t.id,t.title+" · "+t.count+" 条消息"]));
     modal(d.project+" · 项目记忆",stack(field("按关键词查找",question),row(action("查原话",find)),field("对话索引",index),
       action("查看所选对话摘录",async()=>{answer.value=(await historyRequest("historyThread",{id:index.value,answer:question.value})).body||"暂无可用内容。"}),
       answer,text(doc.body,"pre")),[action("返回记忆列表",memories)],"关闭");
   }
-  async function catalogForm(saved){
-    const {projects}=await historyRequest("historyList");
-    const options=[],list=stack(),status=muted("");
-    for(const p of projects.filter(p=>p.count)){
-      const prior=saved.find(d=>d.id===p.id);
-      if(prior){list.append(action(p.name+" · 已关联，管理资料和授权",()=>{close();choose("projects","all",prior.project)}));continue}
-      const [line,b]=check(p.name+" · "+p.count+" 条对话",false);
-      const name=entry("布洛项目名称",prior?.project||p.name.slice(0,48),48);
-      name.hidden=true;name.readOnly=!!prior;b.onchange=()=>name.hidden=!b.checked;
-      options.push({p,b,name});list.append(line,name);
+  async function catalogForm(display="codex"){
+    const start=display==="start",agy=display==="antigravity",projects=[],notes=[];
+    const previous=dialog;
+    for(const source of start?["codex","antigravity"]:[display]){
+      const label=source==="codex"?"Codex":"Antigravity";
+      try{
+        const r=await historyRequest("historyList",{display:source});
+        for(const item of r.projects)if(item.count||source==="antigravity")
+          projects.push({...item,provider:label});
+      }catch(e){if(!start)throw e;notes.push(label+" · "+e.message)}
     }
-    const all=action("全选",()=>{for(const {b,name} of options){b.checked=true;name.hidden=false}});
+    const saved=(await historyRequest("historySaved")).projects;
+    if(previous!==dialog)return;
+    const options=[],list=stack(),status=muted("");
+    for(const p of projects){
+      const prior=saved.find(d=>d.id===p.id);
+      const local=prior&&current(prior.project),source=local?.sources.find(x=>x.id===p.id);
+      if(prior&&(!start||!source||source.contacts)){
+        list.append(action(p.name+(source?.contacts?" · 联系人已可问":" · 已关联，管理授权"),()=>{close();choose("projects","all",prior.project)}));continue
+      }
+      const count=source?.count??p.count;
+      const [line,b]=check((start?p.provider+"　":"")+p.name+(prior?" → "+prior.project+" · 已关联":"")+
+        (count?" · "+count+" 条对话":" · 暂无对话，更新记忆后才能回答进展"),false);
+      const name=entry("布洛项目名称",prior?.project||p.name.slice(0,48),48);
+      name.hidden=true;b.onchange=()=>name.hidden=!!prior||!b.checked;
+      options.push({p,b,name,local,source});list.append(line,name);
+    }
+    const all=action("全选",()=>{for(const {b,name} of options){if(!b.disabled){b.checked=true;name.hidden=false}}});
+    const [openLine,open]=check("允许所有已绑定联系人询问所选项目",false);
     const run=async()=>{
-      const selected=options.filter(x=>x.b.checked);
+      const selected=options.filter(x=>x.b.checked&&!x.b.disabled);
       if(!selected.length)return error("请先选择项目。");
-      const sheet=dialog;
+      const sheet=dialog,audience=(start||open.checked)?"all":"none";
       let done=0;
-      for(const {p,b,name} of selected){
+      for(const {p,b,name,local,source} of selected){
         if(dialog!==sheet)return;
         status.textContent="正在整理 "+p.name+" · "+(done+1)+"/"+selected.length;
         try{
-          await historyRequest("historyImport",{id:p.id,project:name.value.trim(),confirmed:"true"});
-          done++;b.checked=false;name.hidden=true;
+          if(source)await historyRequest("historyContacts",{...sourceFields(local,source),audience});
+          else await historyRequest("historyImport",{id:p.id,project:name.value.trim(),confirmed:"true",audience});
+          done++;b.checked=false;b.disabled=true;name.hidden=true;
         }catch(e){status.textContent="已完成 "+done+" 个项目";return error(e.message)}
       }
-      if(dialog===sheet){close();await refresh();
+      if(dialog===sheet){
+        if(start)return change("update",{kind:"setupDone"},"已开放 "+done+" 个项目来源",()=>choose("projects"));
+        close();await refresh();
         if(selected.length===1){const p=current(selected[0].name.value.trim());const d=p?.sources.find(x=>x.id===selected[0].p.id);if(d){choose("projects","all",p.name);return configure(p,d)}}
         await memories()}
     };
-    modal("选择要导入的项目",stack(text("读取所选项目全部可用对话，在本机提取需求、决定和最近答复。已有同名布洛项目会关联到该项目。如需开启自动整理和成员问答，请在项目中设置资料与授权。"),all,list,status),[strong("允许读取并生成记忆",run)]);
+    if(!list.childElementCount)list.append(muted("没有找到可导入的本机项目。"));
+    const buttons=start?[action("暂不开放",()=>change("update",{kind:"setupDone"},"",()=>choose("team")))]:[];
+    if(options.length)buttons.push(strong(start?"开放所选项目问答":"允许读取并生成记忆",run));
+    modal(start?(data.setupStep?"3 / 3　选择可问的项目":"选择可问的项目"):agy?"选择 Antigravity 项目":"选择 Codex 项目",
+      stack(start?lead("只开放你勾选的项目","所有已绑定联系人（含以后绑定的人）能看到项目名，直接问进度、决定和待办。无需邀请入组。"):
+        text("读取所选项目的本机对话，生成记忆。同名布洛项目将关联到一起，默认仅自己可见。"),
+        start?null:openLine,muted("布洛用所选项目的对话片段向配置的模型提问。联系人不能修改项目。新导入的资料需手动更新，更新后沿用授权，可在「我的项目」中关闭。"),
+        ...notes.map(muted),options.length&&!start?all:null,list,status),buttons,start?null:"取消");
   }
-  async function historySource(projectMode,question,target,accept){
-    target.replaceChildren(muted("正在获取本机 Codex 目录…"));
-    const data=await historyRequest("historyList");
+  async function historySource(mode,question,target,accept){
+    const projectMode=mode!=="thread";
+    target.replaceChildren(muted("正在获取本机目录…"));
+    const data=await historyRequest("historyList",{display:mode==="antigravity"?"antigravity":"codex"});
     const items=projectMode?data.projects.filter(p=>p.count):data.threads;
     if(!items.length){target.replaceChildren(text("没有找到可用的本机记录。"));return}
     const search=entry("搜索名称"),choice=select([]),note=muted("");
@@ -520,7 +576,7 @@ window.broConsole=(()=>{
       const leave=()=>modal("退出「"+p.name+"」？",stack(
         text("只退出你自己的账号。其他成员可以继续协作，联系人和原始文件不受影响。"),
         lead("仅退出","停止协作和共享，保留本机项目与资料。"),
-        lead("退出并移除","同时从我的项目中移除。知识文档移到未分组，历史记录保留。"+(p.hasMemory?"将删除布洛生成的记忆和索引，保留 Codex 原始对话。":""))),
+        lead("退出并移除","同时从我的项目中移除。知识文档移到未分组，历史记录保留。"+(p.hasMemory?"将删除布洛生成的记忆和索引，保留原始对话。":""))),
         [action("仅退出",()=>change("leaveProject",scopeOf(p),"已退出，本机项目已保留",()=>choose("projects"))),
          danger("退出并移除",()=>change("leaveAndRemove",{...scopeOf(p),version:p.deleteVersion,confirmed:true},"已退出并移除本机项目",()=>choose("projects")))]);
       return danger(short?"退出":"退出项目",leave);
@@ -529,7 +585,7 @@ window.broConsole=(()=>{
     const summary=[
       p.shared?"将停止所有成员的协作并撤回待处理的邀请。离线成员重新连接后生效。":"将从本机移除这个项目。",
       p.notes?p.notes+" 份知识将保留在知识库的「未分组」中。":"",
-      p.hasMemory?"将删除生成的项目记忆和索引，保留 Codex 原始对话。":"",
+      p.hasMemory?"将删除生成的项目记忆和索引，保留原始对话。":"",
       "联系人、历史记录和原始文件会保留。此操作无法撤销。"
     ].join("");
     return danger(short?"删除":"删除项目",()=>confirmation("删除项目「"+p.name+"」？",summary,"确认删除",
@@ -538,11 +594,11 @@ window.broConsole=(()=>{
   function projectPage(n){
     const p=current(project);
     if(p)return projectDetail(n,p);
-    heading(n,"你创建或接受邀请加入的项目。每个项目单独管理成员和知识。",action("Codex 项目记忆",memories,"knowledge"),strong("新建项目",addProject,"plus"));
+    heading(n,"你创建或接受邀请加入的项目。每个项目单独管理成员和知识。",action("项目记忆",memories,"knowledge"),strong("新建项目",addProject,"plus"));
     invitations(n);
     listing(n,data.projects,p=>{
       const invited=data.invitations.filter(i=>!i.incoming&&p.id===i.projectID).length;
-      const details=[p.shared?(p.mine?"我创建":"我加入"):"仅本机",p.members.length+" 人",p.notes+" 份知识",p.sources?.length?p.sources.length+" 个来源":"",invited?"待确认 "+invited+" 人":""];
+      const details=[p.shared?(p.mine?"我创建":"我加入"):p.sources.some(d=>d.contacts)?"联系人可问":"仅本机",p.members.length+" 人",p.notes+" 份知识",p.sources?.length?p.sources.length+" 个来源":"",invited?"待确认 "+invited+" 人":""];
       const view=()=>choose("projects","all",p.name);
       return el("article","item",el("div","idIcon",icon("projects")),
         el("div","grow",action(p.name,view,null,"nameLink"),text(details.filter(Boolean).join(" · "))),
@@ -566,6 +622,7 @@ window.broConsole=(()=>{
     panel.append(spread(lead("项目记忆",p.aliases?.length?"别名 · "+p.aliases.join("、"):"用授权资料回答同事的项目问题"),action("设置别名",alias,"edit")));
     for(const d of list){
       const recipients=people.filter(m=>d.members.includes(m.id)).map(m=>m.name);
+      if(d.contacts)recipients.unshift("全部已绑定联系人");
       const line=[d.type,d.count!=null?d.count+(d.type==="文件夹"?" 个文件":" 条对话"):"",d.skipped?d.skipped+" 条不可用":"",d.live?"自动更新":"手动更新",
         d.updated?asDate(d.updated/1000):"",d.processing?"整理中":d.ready?"已生成摘要":"原文索引"].filter(Boolean).join(" · ");
       panel.append(el("div","source-entry",spread(lead(d.title,line),
@@ -573,7 +630,7 @@ window.broConsole=(()=>{
         text(recipients.length?"允许提问 · "+recipients.join("、"):"仅自己可见",recipients.length?"source-ok":"subtle"),
         d.warning?muted(d.warning):null,d.partial?muted("摘要仅覆盖部分内容，问答时会回查原文。"):null));
     }
-    if(!list.length)panel.append(text("关联 Codex 项目、单条对话或本地文件夹，选择允许提问的成员。知识库的共享摘录也会参与回答。"));
+    if(!list.length)panel.append(text("关联 Antigravity 项目、Codex 项目、Codex 对话或本地文件夹，选择允许提问的成员。知识库的共享摘录也会参与回答。"));
     panel.append(row(strong("添加资料",()=>addSource(p),"plus"),
       list.length?action("更新记忆",()=>confirmation("更新项目资料？","重新读取所有来源，包括手动更新的来源。新内容沿用各自的成员授权，已开启 AI 整理的资料会重新生成摘要。","更新",()=>saveSource("historyRefresh",scopeOf(p),"正在后台更新")),"refresh"):null,
       people.length?action("模拟同事提问",()=>simulate(p),"chat"):null));
@@ -587,8 +644,10 @@ window.broConsole=(()=>{
   function addSource(p){
     const pick=async type=>{
       if(type==="folder")return configure(p,null,{display:type});
-      const cat=await historyRequest("historyList"),isProject=type==="project";
-      const items=isProject?cat.projects.filter(t=>t.count):cat.threads;
+      const agy=type==="antigravity",isProject=agy||type==="project";
+      const cat=await historyRequest("historyList",{display:agy?"antigravity":"codex"});
+      const items=isProject?cat.projects.filter(t=>agy||t.count):cat.threads;
+      if(!items.length)return error("没有找到可用的本机记录。");
       const search=entry("搜索名称"),list=select([]);
       const update=()=>{
         list.replaceChildren();
@@ -598,14 +657,14 @@ window.broConsole=(()=>{
         }
       };
       search.oninput=update;update();
-      modal(isProject?"选择 Codex 项目":"选择 Codex 对话",stack(search,list),
+      modal(agy?"选择 Antigravity 项目":isProject?"选择 Codex 项目":"选择 Codex 对话",stack(search,list,agy?muted("只导入本机桌面端对话，不读取项目文件。"):null),
         [strong("下一步",()=>{
           const t=items.find(t=>t.id===list.value);if(!t)return error("请选择一项");
           if(p.sources.some(x=>x.id===t.id))return error("已关联，请直接在资料旁设置授权。");
-          configure(p,null,{display:type,value:t.id,title:t.title||t.name});
+          configure(p,null,{display:isProject?"project":type,value:t.id,title:t.title||t.name});
         })]);
     };
-    modal("添加到「"+p.name+"」",stack(action("Codex 项目",()=>pick("project"),"projects"),
+    modal("添加到「"+p.name+"」",stack(action("Antigravity 项目",()=>pick("antigravity"),"projects"),action("Codex 项目",()=>pick("project"),"projects"),
       action("Codex 对话",()=>pick("thread"),"chat"),action("本地文件夹",()=>pick("folder"),"projects"),
       action("知识库摘录",()=>{close();choose("knowledge","all",p.name)},"knowledge")));
   }
@@ -618,16 +677,18 @@ window.broConsole=(()=>{
     const [line,live]=check("自动跟随新增和变更的内容",d?d.live:true);
     const [model,ai]=check("让 AI 整理需求、进展、决定和依据",d?d.ai:true);
     body.append(line,model,muted("自动更新约每 5 分钟检查一次。整理和回答会将相关内容交给已配置的模型，可能消耗额度。"));
-    body.append(el("h3","","允许哪些成员提问"));
+    const [access,contacts]=check("全部已绑定联系人（含以后新绑定的人）",!!d?.contacts);
+    body.append(el("h3","","谁可以问这份资料？"),access,muted("允许联系人看到项目名并直接提问，无需加入项目。"));
+    if(p.members.some(m=>!m.mine))body.append(text("另外允许这些项目成员提问"));
     const members=[];
     for(const m of p.members.filter(m=>!m.mine)){
       const [line,b]=check(m.name,d?.members.includes(m.id)||false);body.append(line);members.push({id:m.id,b});
     }
-    body.append(muted("未选成员时仅自己可见。所选成员可通过回答了解本来源内容及后续更新。新成员需单独允许。"));
+    body.append(muted("都不选则仅自己可见。授权包括今后更新的内容。"));
     const work=select(Object.entries(workNames),p.policy.work);
     if(p.shared)body.append(field("整个项目的回答方式",work));
     const save=async()=>{
-      const f={...scopeOf(p),confirmed:"true",enabled:String(live.checked),primary:String(ai.checked),members:members.filter(x=>x.b.checked).map(x=>x.id).join(",")};
+      const f={...scopeOf(p),confirmed:"true",enabled:String(live.checked),primary:String(ai.checked),audience:contacts.checked?"all":"none",members:members.filter(x=>x.b.checked).map(x=>x.id).join(",")};
       if(d)Object.assign(f,sourceFields(p,d));
       else if(add.display==="project"){
         const saved=await historyRequest("historyImport",{...scopeOf(p),id:add.value,confirmed:"true"});
@@ -636,7 +697,7 @@ window.broConsole=(()=>{
       if(p.shared)f.work=work.value;
       await saveSource("historyAttach",f,"已保存资料和成员权限");
     };
-    modal(d?"资料与授权":"关联资料",body,[d?danger("移除来源",()=>confirmation("移除这份资料？","移除本机记忆、索引和授权。原文件及 Codex 对话保留。","移除",()=>saveSource("historyDetach",sourceFields(p,d),"已移除"),true)):null,strong(d?"保存设置":"关联并整理",save)].filter(Boolean));
+    modal(d?"资料与授权":"关联资料",body,[d?danger("移除来源",()=>confirmation("移除这份资料？","移除本机记忆、索引和授权。原文件及对话保留。","移除",()=>saveSource("historyDetach",sourceFields(p,d),"已移除"),true)):null,strong(d?"保存设置":"关联并整理",save)].filter(Boolean));
   }
   function simulate(p){
     const person=select(p.members.filter(m=>!m.mine).map(m=>[m.id,m.name]));
@@ -658,7 +719,7 @@ window.broConsole=(()=>{
   function projectDetail(n,p){
     const canInvite=p.mine&&data.profile.ready&&(p.shared||!p.protected);
     n.append(action("我的项目",()=>choose("projects"),"back","plain"),
-      el("div","heading spread",el("div","grow",el("h1","",p.name),text(p.shared?(p.mine?"我创建的项目":"我加入的项目"):"本机项目")),
+      el("div","heading spread",el("div","grow",el("h1","",p.name),text(p.shared?(p.mine?"我创建的项目":"我加入的项目"):p.sources.some(d=>d.contacts)?"已开放联系人问答":"本机项目")),
         canInvite?strong("邀请联系人",()=>inviteForm(p),"plus"):null));
     if(!p.shared&&p.protected)n.append(el("div","hint",data.profile.migrating?"旧版项目首次升级，正在等待与原创建者核对身份。核对完成后，成员之间可以直接问答。":"暂时无法读取原项目设置。原有成员和授权已保留，请检查插件状态。"));
     showSources(n,p);
@@ -783,6 +844,10 @@ window.broConsole=(()=>{
       return;
     }
     if(group==="all"){
+      n.append(spread(el("h2","","联系人可问的项目"),action("选择项目",()=>catalogForm("start"))));
+      for(const p of data.projects.filter(p=>!project||p.name===project))
+        for(const d of p.sources.filter(x=>x.contacts))
+          n.append(spread(lead(p.name,d.type+" · 全部已绑定联系人"),action("调整授权",()=>configure(p,d))));
       for(const p of data.projects.filter(p=>p.shared&&(!project||p.name===project))){
         n.append(el("div","scope-line",lead(p.name,workNames[p.policy.work]+(p.autoConsult?" · 允许自动咨询":" · 仅点名咨询")),
           row(action("资料与授权",()=>choose("projects","all",p.name)),action("回答范围",()=>policyForm(p),"settings"))));
@@ -817,9 +882,9 @@ window.broConsole=(()=>{
     const rows=data.audit.filter(a=>group==="all"||(group==="pending"?a.pending:a.direction===group));
     listing(n,rows,a=>{
       const incoming=a.direction==="in";
-      const top=row(el("h3","",a.person),badge(incoming?"问我":"我问的",incoming?"on":""),el("span","muted",asDate(a.date)));
-      const line=[a.project||"联系人直问",a.status,incoming?(a.read?"用过资料 · "+a.source:"未用正文"):a.method].filter(Boolean).join(" · ");
-      return el("article","item",avatar(a.person,a.id),el("div","grow",top,text(a.question,"log-title"),muted(line)),
+      const top=row(a.unread?badge("未读","on"):null,el("h3","",a.person),badge(incoming?"问我":"我问的",incoming?"on":""),el("span","muted",asDate(a.date)));
+      const line=[a.documentTitle?"文档投递":a.project||"联系人直问",a.status,a.documentTitle?a.source:incoming?(a.read?"用过资料 · "+a.source:"未用正文"):a.source||({direct:"点名提问",auto:"自动咨询",discuss:"讨论"})[a.method]].filter(Boolean).join(" · ");
+      return el("article","item",avatar(a.person,a.id),el("div","grow",top,text(a.documentTitle||a.question,"log-title"),muted(line)),
         a.pending?strong("回复",()=>openRecord(a)):action("详情",()=>openRecord(a)));
     },group==="pending"?"暂时没有待回复的问题":"暂无读取记录",{projects:true});
     if(data.audit.length<data.auditTotal)n.append(action("加载更早的记录",async()=>{
@@ -827,24 +892,74 @@ window.broConsole=(()=>{
       data.audit.push(...reply.items);data.auditTotal=reply.total;draw(data);
     }));
   }
+  // 只在可见工作区等待消息变化。输入或弹窗期间不打断操作。
+  let watching=false;
+  async function watchInbox(){
+    if(watching||!data?.managed||!data.inboxVersion||document.hidden)return;
+    watching=true;
+    const context=activeContext;
+    let delay=250;
+    try{
+      if(isBusy()){delay=800;return}
+      const result=await call("bro_inspect",{op:"detail",context,workspace:"personal",fields:{kind:"watchInbox",value:data.inboxVersion}});
+      if(result.changed&&context===activeContext&&!document.hidden&&!isBusy())await refresh();
+    }catch{delay=4000}
+    finally{setTimeout(()=>{watching=false;watchInbox()},delay)}
+  }
   const shown=new Set();
+  let opening=false;
+  function inbox(){
+    const list=stack(),items=data.inbox||[];
+    for(const a of items){
+      const title=a.pending?"等你回复":a.direction==="out"?(a.documentTitle?"文档回执":"回复了你"):a.documentTitle?"投递了文档":"向你提问";
+      list.append(spread(lead(a.person+" · "+title,a.documentTitle||a.question),
+        row(muted(asDate(a.date)),a.pending?strong("回复",()=>openRecord(a)):action("查看",()=>openRecord(a)))));
+      if(a.unread)shown.add(a.unread);
+    }
+    if(!items.length)list.append(text("没有新消息。之前的问答都在读取记录里。"));
+    const unread=items.filter(a=>a.unread).map(a=>a.unread);
+    modal("消息"+(data.unread?" · "+data.unread+" 条未读":""),list,[
+      action("读取记录",()=>{close();choose("audit")}),
+      ...(unread.length?[strong("本页标为已读",()=>change("update",{kind:"readMessages",value:unread.join(",")}))]:[])
+    ],"稍后");
+  }
+  function readMessage(a){
+    if(!a.unread)return;
+    const context=activeContext;
+    shown.add(a.unread);
+    call("bro_manage",{op:"update",context,workspace:"personal",fields:{kind:"readMessages",value:a.unread}})
+      .then(next=>{if(context===activeContext&&next.context===context&&!saving)draw(next)}).catch(()=>notify("未能同步已读状态，请刷新。"));
+  }
   document.addEventListener("visibilitychange",()=>{
-    if(!document.hidden&&data?.managed&&data.audit)offerSetup(data);
+    if(document.hidden)shown.clear();
+    else if(data?.managed&&data.audit)refresh().then(()=>{if(data?.audit){offerSetup(data);watchInbox()}});
   });
   function offerSetup(d){
-    const direct=d.audit.find(v=>v.pending&&v.id===d.focus&&!shown.has(v.id+":"+v.setup+":"+(d.focusNonce||"")));
-    const a=direct||d.audit.find(v=>v.pending&&(v.setup||shown.has(v.id+":folder"))&&!shown.has(v.id+":"+v.setup));
-    if(!a||isBusy()||document.hidden)return;
+    if(isBusy()||opening||document.hidden||!d.profile?.ready)return;
+    const items=d.inbox||d.audit;
+    const focusKey=d.focus+":"+(d.focusNonce||"");
+    const direct=items.find(v=>v.id===d.focus&&!shown.has(focusKey));
+    const pending=items.find(v=>v.pending&&!shown.has(v.id+":"+v.setup));
+    const fresh=items.filter(v=>v.unread&&!shown.has(v.unread));
+    if(!direct&&!pending&&fresh.length>1)return inbox();
+    const a=direct||pending||fresh[0];
+    if(!a)return;
+    if(direct)shown.add(focusKey);
     const key=a.id+":"+a.setup;
     shown.add(key);
-    if(direct)shown.add(key+":"+(d.focusNonce||""));
-    openRecord(a,true).catch(e=>{shown.delete(key);notify(e.message)});
+    opening=true;
+    openRecord(a,true).catch(e=>{shown.delete(key);notify(e.message)}).finally(()=>opening=false);
   }
   function welcome(){
-    modal("想让布洛帮你回答什么？",stack(
-      lead("从一项开始就好","在「共享授权」里填写职责、专长或工作状态，再决定谁可以问。"),
-      text("也可以先添加联系人。有人问起时，布洛会带着原问题来找你。没有授权就不会提供资料。")),
-      [strong("去共享授权",()=>{close();choose("grants","personal")})],"以后再说");
+    const job=entry("例如，负责客户端开发","",120),skills=entry("例如，客户端性能优化","",120);
+    const [timeLine,time]=check("允许询问我的当地时间",false);
+    const next=skip=>change("update",{kind:"setupBasics",confirmed:true,value:skip?"":job.value,
+      summary:skip?"":skills.value,enabled:!skip&&time.checked},"",()=>catalogForm("start"));
+    modal("2 / 3　同事可以问你什么？",stack(
+      text("只填写愿意让所有已绑定联系人知道的内容，包括以后新绑定的人。留空就不开放。"),
+      field("我的职责",job),field("擅长的事",skills),timeLine,
+      muted("设备信息和其他个人资料默认保密。你可以随时在「共享授权」里修改。")),
+      [action("跳过",()=>next(true)),strong("保存并继续",()=>next(false))],null);
   }
   function suggestProject(v,name){
     const title=entry("项目名称",name.slice(0,48),48);
@@ -931,7 +1046,7 @@ window.broConsole=(()=>{
         }
         if(mode==="folder"){picker.value="";source.replaceChildren(files);return}
         const box=stack();source.replaceChildren(box);
-        try{await historySource(mode==="project",v.question,box,(value,project,doc)=>{
+        try{await historySource(mode,v.question,box,(value,project,doc)=>{
           if(revision===n){preview.value=value;linked=project;selectedMemory=doc||null;if(!value)error("没有匹配到摘录，请换个来源或手动填写。")}
         })}catch(e){box.replaceChildren(muted(e.message))}
       };
@@ -949,7 +1064,7 @@ window.broConsole=(()=>{
         }catch{error("读取失败，请重新选择或粘贴摘录。")}
         finally{if(n===revision)preview.disabled=send.disabled=false}
       };
-      body.append(row(v.suggestedMemory?action("已关联项目",()=>switchTo("saved")):null,action("文件夹",()=>switchTo("folder")),action("Codex 对话",()=>switchTo("thread")),action("Codex 项目",()=>switchTo("project"))),source,
+      body.append(row(v.suggestedMemory?action("已关联项目",()=>switchTo("saved")):null,action("文件夹",()=>switchTo("folder")),action("Codex 对话",()=>switchTo("thread")),action("Codex 项目",()=>switchTo("project")),action("Antigravity 项目",()=>switchTo("antigravity"))),source,
         field("发送给回答模型的摘录",preview,"请检查并删除敏感内容。模型会根据这些片段回答 "+v.person+"，不会授权对方浏览文件夹。"));
       send=strong("用摘录回答",()=>{
         if(!preview.value.trim())return error("请先选择资料或粘贴摘录。");
@@ -984,10 +1099,14 @@ window.broConsole=(()=>{
   }
   async function openRecord(a,automatic=false){
     const v=await get(a.direction,a.id),incoming=a.direction==="in";
-    if(automatic&&(document.hidden||isBusy()||!v.pending||v.setup!==a.setup)){shown.delete(a.id+":"+a.setup);return}
+    if(automatic&&(document.hidden||isBusy()||v.setup!==a.setup||(!v.pending&&!v.unread))){shown.delete(a.id+":"+a.setup);return}
+    readMessage(v);
     if(v.pending&&v.setup&&v.setup!=="confirm")return setupForm(a,v);
     const body=stack(row(badge(v.project||"联系人直问"),badge(v.status),muted(asDate(a.date))),info(incoming?"收到的问题":"发出的问题",v.question));
-    if(incoming){
+    if(v.documentTitle){
+      body.replaceChildren(row(badge("文档投递"),muted(asDate(a.date))),info("标题",v.documentTitle),info("正文",v.question));
+      if(v.receivedFile)body.append(info("已保存文件",v.receivedFile));
+    }else if(incoming){
       if(v.references?.length)body.append(info("已核对的来源",v.references.join("、")));
       if(v.scope)body.append(info("范围判断",v.scope));
       if(v.catalog?.length)body.append(el("details","source",el("summary","",icon("arrow"),"模型可见的目录标题 · "+v.catalog.length),text(v.catalog.join("\n"),"pre")));
@@ -1015,7 +1134,23 @@ window.broConsole=(()=>{
   }
   function settingsPage(n){
     const t=data.profile, u=data.update;
-    heading(n,"管理本机连接和版本更新。");
+    heading(n,"管理消息提醒、访问权限和版本更新。");
+    n.append(el("section","policy",toggle("系统通知","有新问题、回复或需要你确认时提醒。通知不包含姓名和正文，关闭后仍可在布洛中查看。",data.notifications!==false,
+      on=>change("update",{kind:"notifications",enabled:on}))));
+    const configureInbox=()=>{
+      const folder=entry("选择或输入专用文件夹的完整路径",data.deliveryFolder,2000);
+      modal("设置收件文件夹",stack(
+        field("只写入这个文件夹",folder),action("选择文件夹",async()=>{
+          const r=await historyRequest("historyPick",{display:"inbox"});if(r.path)folder.value=r.path;
+        },"projects"),
+        text("开启后，现在和以后绑定的联系人都能直接投递纯文本文档，不再逐份确认。建议使用独立、未共享的空文件夹。"),
+        muted("每次新建一个 .txt 文件，不覆盖、不删除、不执行。关闭后，已收文件保留。")),
+        [strong("开启自动收件",()=>change("update",{kind:"documentInbox",value:folder.value.trim(),enabled:true,confirmed:true},"已开启文档收件"))]);
+    };
+    n.append(el("section","policy",
+      toggle("允许写入收件文件夹","仅限已绑定联系人投递新文档。日常问答只读，不能修改项目文件或执行命令。",!!data.deliveryFolder,
+        on=>on?configureInbox():change("update",{kind:"documentInbox",enabled:false},"已关闭文档收件")),
+      data.deliveryFolder?spread(muted(data.deliveryFolder),action("更换文件夹",configureInbox)):null));
     if(t.ready)n.append(el("section","policy",
       spread(lead(t.name,t.broName+" · "+t.provider),action("修改名片",profileForm,"edit")),
       toggle("局域网连接","断开会停止咨询。已有联系人和项目继续保留在本机。",t.running,

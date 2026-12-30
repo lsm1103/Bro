@@ -35,11 +35,10 @@ export function history(dir, fields) {
 
 export function matchMemory(s, project, question) {
   const docs = Object.values(s.memories || {});
-  if (project) return docs.find((d) => d.project === project);
-  const candidates = matches(s, question);
-  return candidates.length === 1
-    ? docs.find((d) => d.project === candidates[0])
-    : undefined;
+  const candidates = project ? [project] : matches(s, question);
+  if (candidates.length !== 1) return;
+  const matched = docs.filter((d) => d.project === candidates[0]);
+  return matched.length === 1 ? matched[0] : undefined;
 }
 export async function manageHistory(service, host, f) {
   const { s, store } = service,
@@ -58,9 +57,10 @@ export async function manageHistory(service, host, f) {
         id: d.id,
         version: d.version,
         project: d.project,
+        provider: d.id.startsWith("a") ? "Antigravity" : "Codex",
         count: d.count,
         skipped: d.skipped,
-        enabled: active(d, service.group(d.project)),
+        enabled: d.contacts === true || active(d, service.group(d.project)),
       })),
     };
   check(
@@ -112,8 +112,14 @@ export async function manageHistory(service, host, f) {
   if (kind === "historyImport") {
     check(
       line(project, 48) &&
-        (!doc || (!doc.access && doc.project === project)) &&
-        !Object.values(docs).some((d) => d.id !== id && d.project === project),
+        (!doc ||
+          (!doc.contacts &&
+            !doc.access &&
+            f.audience !== "all" &&
+            doc.project === project)) &&
+        !Object.values(docs).some(
+          (d) => d.id !== id && d.id[0] === id?.[0] && d.project === project,
+        ),
       "项目名称已关联其他记忆，请换个名字。",
     );
   }
@@ -128,6 +134,7 @@ export async function manageHistory(service, host, f) {
       kind,
       id,
       project,
+      display: f.display,
       version: kind === "historyQuote" ? f.version : undefined,
       question: f.answer || "",
     });
@@ -136,6 +143,10 @@ export async function manageHistory(service, host, f) {
       if (!s.local.includes(project)) s.local.push(project);
       const { count, version, skipped } = result;
       docs[id] = { id, project, count, version, skipped };
+      if (f.audience === "all") {
+        docs[id].contacts = true;
+      }
+      if (id.startsWith("a")) docs[id].title = "Antigravity · " + result.title;
       store.save();
     }
     if (kind === "historyForget") {

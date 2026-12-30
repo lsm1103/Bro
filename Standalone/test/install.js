@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { Store } from "../store.js";
 import path from "node:path";
 import os from "node:os";
 import { createInterface } from "node:readline";
@@ -29,6 +30,19 @@ try {
     }).stdout,
   );
   run("install", "codex");
+  // 仅对临时空工作区注入测试消息，验证真实宿主重新发现入口时的标题。
+  run("stop");
+  const store = new Store(env.BRO_HOME);
+  store.s.managed.codex = true;
+  store.s.logs.push({
+    unread: crypto.randomUUID(),
+    id: crypto.randomUUID(),
+    direction: "in",
+    question: "测试消息",
+    status: "已答复",
+  });
+  store.save();
+  run("start", "codex");
   const child = cross("codex", ["app-server"], {
     env,
     cwd: temp,
@@ -56,7 +70,7 @@ try {
       }
     }
     await rpc("initialize", {
-      clientInfo: { name: "bro_verify", title: "布洛联调", version: "0.8.9" },
+      clientInfo: { name: "bro_verify", title: "布洛联调", version: "0.9.0" },
       capabilities: { experimentalApi: true },
     });
     await rpc("initialized", {}, true);
@@ -66,6 +80,39 @@ try {
     });
     const tools = inventory.data.find((t) => t.name === "bro")?.tools;
     assert.equal(Object.keys(tools || {}).length, 12);
+    assert.equal(tools.bro_workspace.title, "布洛 · 1");
+    const { port, token } = JSON.parse(
+      fs.readFileSync(path.join(env.BRO_HOME, "bridge.json")),
+    );
+    async function manage(args) {
+      const r = await fetch("http://127.0.0.1:" + port + "/rpc", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ host: "codex", name: "bro_manage", args }),
+      });
+      assert.equal(r.status, 200);
+      return r.json();
+    }
+    const state = await manage({ op: "connect", workspace: "personal" });
+    const seen = await manage({
+      op: "update",
+      workspace: "personal",
+      context: state.context,
+      fields: { kind: "readMessages", value: state.inbox[0].unread },
+    });
+    assert.equal(seen.unread, 0);
+    const next = await rpc("mcpServerStatus/list", {
+      serverName: "bro",
+      detail: "toolsAndAuthOnly",
+    });
+    assert.equal(
+      next.data.find((t) => t.name === "bro").tools.bro_workspace.title,
+      "布洛",
+    );
+    console.log("真实 Codex 已验证未读及已读后的入口标题。");
     for (const tool of ["bro_manage", "bro_ui", "bro_inspect"])
       assert.deepEqual(tools[tool]._meta.ui.visibility, ["app"]);
     for (const tool of ["bro_workspace", "bro_thread", "bro_ask"]) {

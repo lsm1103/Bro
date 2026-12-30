@@ -16,7 +16,7 @@ import { openService } from "./service.js";
 export const win = process.platform === "win32";
 // 宿主可能过滤环境变量，测试和自定义工作区通过插件参数传递。
 if (
-  process.argv[2] === "mcp" &&
+  ["mcp", "sidecar"].includes(process.argv[2]) &&
   process.argv[4] &&
   path.isAbsolute(process.argv[4])
 )
@@ -76,11 +76,22 @@ export async function daemon(host) {
     pages.set(key, { ...data, kind, expires: Date.now() + 2700000 });
     return origin(port) + "/" + kind + "#" + key;
   }
-  service.notify = (id) =>
+  let lastNotice = 0;
+  service.notify = (id, kind = "review") => {
+    if (
+      service.s.notifications === false ||
+      !Object.values(service.s.managed).some(Boolean)
+    )
+      return;
+    if (kind !== "review") {
+      if (Date.now() - lastNotice < 5000) return;
+      lastNotice = Date.now();
+    }
     notifyReview(async () => {
       const url = reviewTarget(service, host, id, page);
       if (url) await launch(url);
-    });
+    }, kind);
+  };
   let codexWorkspaceLoads = 0;
   async function run(data) {
     if (data.command === "status")
@@ -235,7 +246,12 @@ export async function status() {
 export async function ensure(host) {
   const prior = await status();
   if (prior) return prior;
+  // 长驻后台和索引子进程不需要宿主分配给侧栏的临时凭据。
+  const env = { ...process.env };
+  for (const key of Object.keys(env))
+    if (key.startsWith("ANTIGRAVITY_")) delete env[key];
   const child = spawn(process.execPath, [__filename, "daemon", host], {
+    env,
     detached: true,
     windowsHide: true,
     stdio: "ignore",

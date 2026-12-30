@@ -1,3 +1,4 @@
+import { sidecar } from "./sidecar.js";
 import { install, adapter } from "./installer.js";
 import { daemon, call, stop, ensure, status, dir } from "./daemon.js";
 import { serve, version } from "./protocol.js";
@@ -13,11 +14,12 @@ async function main() {
   if (op === "install" || op === "prepare")
     return install(host, op === "prepare");
   if (op === "adapter") return adapter(host);
+  if (op === "sidecar" && host === "antigravity") return sidecar();
   if (op === "daemon") return daemon(host);
   if (op === "mcp") {
     if (!process.env.BRO_NO_RECURSION)
       ensure(host).catch((e) => console.error(e.message));
-    return serve(host, call);
+    return serve(host, call, dir);
   }
   if (op === "stop") return stop();
   if (op === "start") return console.log(await ensure(host));

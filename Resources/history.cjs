@@ -24,7 +24,89 @@ const terms = (s) => {
     set.add(m[1] || m[0]);
   return set;
 };
-function catalog() {
+const gemini = path.resolve(
+  process.env.BRO_GEMINI_HOME || path.join(os.homedir(), ".gemini"),
+);
+const agyRoot = path.join(gemini, "antigravity");
+const agyProject = (id) => /^a[0-9a-f]{64}$/.test(id);
+function antigravityCatalog() {
+  const configs = path.join(gemini, "config", "projects");
+  const projects = new Map(),
+    all = [];
+  if (!fs.existsSync(configs))
+    fail("没有找到 Antigravity 项目，请先在桌面端创建项目。");
+  for (const entry of fs.readdirSync(configs, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+    try {
+      const file = path.join(configs, entry.name);
+      if (fs.statSync(file).size > 2 * 1024 * 1024) continue;
+      const p = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (
+        !p.id ||
+        p.id + ".json" !== entry.name ||
+        p.sidecar ||
+        p.id === "default-cli-project" ||
+        !clean(p.name)
+      )
+        continue;
+      projects.set(p.id, {
+        id: "a" + hash(p.id),
+        name: clean(p.name).slice(0, 96),
+        threads: [],
+      });
+    } catch {
+      /* 跳过未写完的配置 */
+    }
+  }
+  const database = path.join(agyRoot, "conversation_summaries.db");
+  if (fs.existsSync(database)) {
+    let db;
+    try {
+      const { DatabaseSync } = require("node:sqlite");
+      db = new DatabaseSync(database, { readOnly: true });
+      // 只使用明确的项目归属和未归档标记，不按目录推测，也不读搜索库正文。
+      for (const row of db
+        .prepare(
+          "SELECT conversation_id, project_id, title FROM conversation_summaries " +
+            "WHERE parent_conversation_id='' AND source='' AND conversation_id IN " +
+            "(SELECT conversation_id FROM conversations_fts WHERE archived=0) ORDER BY last_modified_time DESC",
+        )
+        .iterate()) {
+        const project = projects.get(row.project_id),
+          id = row.conversation_id;
+        if (!project || !/^[\w-]{1,120}$/.test(id)) continue;
+        const file = path.join(
+          agyRoot,
+          "brain",
+          id,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl",
+        );
+        if (!fs.existsSync(file)) continue;
+        const title = clean(row.title).slice(0, 100) || "未命名对话";
+        const t = {
+          id: "agy:" + id,
+          agy: true,
+          file,
+          project: project.name,
+          title: safe(title) ? title : "已隐藏敏感标题",
+        };
+        project.threads.push(t);
+        all.push(t);
+      }
+    } catch {
+      fail(
+        "无法读取 Antigravity 对话索引，请检查桌面端数据格式和 Node.js 版本（需 22.13 或更高）。",
+      );
+    } finally {
+      db?.close();
+    }
+  }
+  return { all, projects: [...projects.values()] };
+}
+function catalog(agy = false) {
+  if (agy) return antigravityCatalog();
   const { DatabaseSync } = require("node:sqlite");
   const dbFile = fs
     .readdirSync(home)
@@ -101,6 +183,22 @@ function catalog() {
 const sessionPath =
   process.platform === "win32" ? fs.realpathSync.native : fs.realpathSync;
 function openThread(t) {
+  if (t.agy) {
+    const expected = path.join(
+      fs.realpathSync(agyRoot),
+      "brain",
+      t.id.slice(4),
+      ".system_generated",
+      "logs",
+      "transcript.jsonl",
+    );
+    if (fs.realpathSync(t.file) !== expected || !fs.lstatSync(t.file).isFile())
+      fail("Antigravity 对话文件不可用。");
+    return fs.openSync(
+      t.file,
+      fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0),
+    );
+  }
   const root = sessionPath(path.join(home, "sessions"));
   const file = sessionPath(t.file);
   if (
@@ -139,12 +237,41 @@ function readRow(t, fd, r) {
   fs.readSync(fd, buf, 0, r.len, r.pos);
   return buf;
 }
-function message(line) {
+function message(line, t, rewind) {
   let row;
   try {
     row = JSON.parse(line);
   } catch {
     return;
+  }
+  if (t.agy) {
+    if (Number.isSafeInteger(row?.step_index)) rewind?.(row.step_index);
+    const user = row?.type === "USER_INPUT";
+    if (
+      (!user && row?.type !== "PLANNER_RESPONSE") ||
+      row.tool_calls?.length ||
+      typeof row.content !== "string"
+    )
+      return;
+    const raw = row.content.trim();
+    const text = user
+      ? (
+          raw.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/)?.[1] ?? raw
+        ).trim()
+      : raw;
+    if (
+      !text ||
+      /^(?:<|# AGENTS\.md|Error: The stream was interrupted)/i.test(text) ||
+      !safe(text)
+    )
+      return;
+    return {
+      text,
+      date:
+        typeof row.created_at === "string" ? row.created_at.slice(0, 16) : "",
+      who: user ? "提问" : "答复",
+      step: row.step_index,
+    };
   }
   const m = row.payload;
   if (
@@ -186,6 +313,15 @@ async function* blocks(fd, t) {
 async function scan(t) {
   const fd = openThread(t),
     rows = [];
+  // Antigravity 回退重写时，复用的步骤编号会替代旧分支。
+  const checkpoints = [];
+  function rewind(step) {
+    while (checkpoints.length && checkpoints.at(-1).step >= step) {
+      const prior = checkpoints.pop();
+      rows.pop();
+      ({ first, last, decision } = prior);
+    }
+  }
   let pos = 0,
     tail = Buffer.alloc(0),
     first = "",
@@ -198,8 +334,9 @@ async function scan(t) {
         end;
       while ((end = buf.indexOf(10, start)) !== -1) {
         const line = buf.subarray(start, end),
-          m = line.length < 2097152 && message(line);
+          m = line.length < 2097152 && message(line, t, rewind);
         if (m) {
+          if (t.agy) checkpoints.push({ step: m.step, first, last, decision });
           const brief = clean(m.text).slice(0, 260);
           if (m.who === "提问" && !first) first = brief;
           if (m.who === "答复") last = brief;
@@ -255,7 +392,9 @@ function search(threads, available, question, quotes) {
   const results = [];
   for (const t of threads) {
     if (!available.has(t.id)) continue;
-    if (!fs.existsSync(available.get(t.id).file)) continue;
+    const source = available.get(t.id);
+    if (!fs.existsSync(source.file)) continue;
+    if (source.agy && t.mark && stamp(source) !== t.mark) continue;
     if (!quotes) {
       const text = t.title + "\n" + t.summary;
       results.push({
@@ -284,7 +423,7 @@ function search(threads, available, question, quotes) {
       try {
         const buf = readRow(available.get(t.id), fd, row);
         if (hash(buf) !== row.digest) continue;
-        const m = message(buf);
+        const m = message(buf, available.get(t.id));
         if (!m) continue;
         const at =
           keys
@@ -416,7 +555,7 @@ function sourceRows(t, entry, start = 0) {
       if (i < start) continue;
       const buf = readRow(t, fd, r);
       if (hash(buf) !== r.digest) return [];
-      const m = message(buf);
+      const m = message(buf, t);
       if (!m) return [];
       out.push({
         text: m.text,
@@ -438,11 +577,11 @@ async function collect(
     skipped = 0;
   if (folder) ({ files, skipped } = directory(folder));
   else {
-    const { all, projects } = catalog();
+    const { all, projects } = catalog(agyProject(id));
     files = thread
       ? all.filter((t) => t.id === thread)
       : projects.find((p) => p.id === id)?.threads;
-    if (!files) fail("Codex 项目已移除。");
+    if (!files) fail("项目已移除或无法读取。");
   }
   const map = new Map(files.map((t) => [t.id, t])),
     old = new Map(prior?.threads.map((t) => [t.id, t]));
@@ -690,11 +829,19 @@ async function collect(
   };
 }
 
-async function run({ dir, kind, id, project, question = "", version }) {
+async function run({
+  dir,
+  kind,
+  id,
+  project,
+  question = "",
+  version,
+  display,
+}) {
   const root = path.join(dir, "CodexMemory");
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const file = (key) => path.join(root, key + ".json");
-  const valid = (key) => /^p[0-9a-f]{64}$/.test(key);
+  const valid = (key) => /^[pa][0-9a-f]{64}$/.test(key);
   const read = (key) => JSON.parse(fs.readFileSync(file(key), "utf8"));
   if (
     [
@@ -718,7 +865,11 @@ async function run({ dir, kind, id, project, question = "", version }) {
       project: doc.project,
     };
   }
-  const { all, projects } = catalog();
+  const agy =
+    kind === "historyList"
+      ? display === "antigravity"
+      : agyProject(id) || id?.startsWith("agy:");
+  const { all, projects } = catalog(agy);
   if (kind === "historyList")
     return {
       projects: projects.map((p) => ({
@@ -726,7 +877,8 @@ async function run({ dir, kind, id, project, question = "", version }) {
         name: p.name,
         count: p.threads.length,
       })),
-      threads: all.map(brief),
+      provider: agy ? "antigravity" : "codex",
+      threads: agy ? [] : all.map(brief),
     };
   const available = new Map(all.map((t) => [t.id, t]));
   if (kind === "historyThread") {
@@ -741,23 +893,32 @@ async function run({ dir, kind, id, project, question = "", version }) {
   }
   if (!valid(id)) fail("请选择项目。");
   const p = projects.find((p) => p.id === id);
-  if (!p) fail("Codex 项目已移除。");
+  if (!p) fail("项目已移除或无法读取。");
   const members = new Map(p.threads.map((t) => [t.id, t]));
   let doc;
   if (kind === "historyImport") {
-    if (!p.threads.length) fail("项目没有可读取的对话。");
+    if (!agy && !p.threads.length) fail("项目没有可读取的对话。");
     const threads = [];
     let skipped = 0;
     for (const t of p.threads) {
       try {
+        const mark = agy ? stamp(t) : undefined;
         const x = await scan(t);
+        if (agy) {
+          if (stamp(t) !== mark) {
+            skipped++;
+            continue;
+          }
+          x.mark = mark;
+        }
         if (x.rows.length) threads.push(x);
         else skipped++;
       } catch {
         skipped++;
       }
     }
-    if (!threads.length) fail("没有可读取的对话正文。请检查本地记录。");
+    if (!threads.length && (!agy || skipped))
+      fail("没有可读取的对话正文。请检查本地记录。");
     const body =
       "# " +
       project +
@@ -792,6 +953,7 @@ async function run({ dir, kind, id, project, question = "", version }) {
     id,
     version: doc.version,
     project: doc.project,
+    title: p.name,
     count: doc.threads.length,
     skipped: doc.skipped,
     body:
@@ -812,7 +974,7 @@ process.stdin.on("end", async () => {
       JSON.stringify({
         error: e.public
           ? e.message
-          : "无法读取本机 Codex 记录，请检查数据格式和 Node.js 版本（需 22.13 或更高）。",
+          : "无法读取本机对话记录，请检查数据格式和 Node.js 版本（需 22.13 或更高）。",
       }),
     );
   }
