@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { temp, bind, invite, wait } from "./helpers.js";
+import { execFileSync } from "node:child_process";
 import { openService } from "../service.js";
 test("只读 Codex 目录，本机记忆优先，缺失信息回查原文，授权与项目成员及版本绑定", async (t) => {
   // Windows 在 SQLite 文件仍被占用时无法删除目录。先释放资源，再执行 temp 的清理。
@@ -192,3 +193,86 @@ test("只读 Codex 目录，本机记忆优先，缺失信息回查原文，授�
   assert.ok(!fs.existsSync(path.join(base, "b", "CodexMemory", id + ".json")));
   assert.ok(fs.existsSync(path.join(sessions, "rollout-thread1.jsonl")));
 });
+
+test(
+  "读取带 Windows 扩展路径前缀的 Codex 对话",
+  { skip: process.platform !== "win32" },
+  (t) => {
+    const base = temp(t),
+      home = path.join(base, "codex"),
+      sessions = path.join(home, "sessions"),
+      memory = path.join(base, "memory");
+    fs.mkdirSync(sessions, { recursive: true });
+    const db = new DatabaseSync(path.join(home, "state_5.sqlite"));
+    try {
+      db.exec(
+        "create table projects(id,name,position);create table project_roots(project_id,path);create table threads(id,title,rollout_path,cwd,project_id,archived,source,updated_at);insert into projects values('synthetic','合成项目',1)",
+      );
+      const id = "thread-extended";
+      const file = path.join(sessions, "rollout-" + id + ".jsonl");
+      fs.writeFileSync(
+        file,
+        JSON.stringify({
+          type: "response_item",
+          payload: {
+            type: "message",
+            role: "user",
+            content: [{ type: "input_text", text: "合成需求" }],
+          },
+        }),
+      );
+      db.prepare(
+        "insert into threads(id,title,rollout_path,cwd,project_id,archived,source,updated_at) values(?,?,?,?,?,0,'vscode',1)",
+      ).run(id, id, "\\\\?\\" + path.resolve(file), "C:\\work", "synthetic");
+      const run = (kind, fields = {}) =>
+        JSON.parse(
+          execFileSync(
+            process.execPath,
+            [
+              "--no-warnings",
+              "-e",
+              fs.readFileSync(
+                new URL("../../Resources/history.cjs", import.meta.url),
+                "utf8",
+              ),
+            ],
+            {
+              input: JSON.stringify({ dir: memory, kind, ...fields }),
+              encoding: "utf8",
+              env: { ...process.env, CODEX_HOME: home },
+              windowsHide: true,
+            },
+          ),
+        );
+      const list = run("historyList");
+      const project = list.projects.find((p) => p.name === "合成项目");
+      assert.ok(project);
+      const result = run("historyImport", {
+        id: project.id,
+        project: "合成项目",
+        confirmed: "true",
+      });
+      assert.equal(result.error, undefined);
+      assert.equal(result.count, 1);
+      assert.equal(result.skipped, 0);
+      // 相邻的同名前缀目录仍在授权范围外，即使文件名和对话 ID 都匹配。
+      const outside = path.join(home, "sessions-other", path.basename(file));
+      fs.mkdirSync(path.dirname(outside));
+      fs.copyFileSync(file, outside);
+      db.prepare("update threads set rollout_path=? where id=?").run(
+        path.toNamespacedPath(outside),
+        id,
+      );
+      assert.match(
+        run("historyImport", {
+          id: project.id,
+          project: "合成项目",
+          confirmed: "true",
+        }).error,
+        /没有可读取的对话正文/,
+      );
+    } finally {
+      db.close();
+    }
+  },
+);

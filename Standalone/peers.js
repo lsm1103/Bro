@@ -39,6 +39,12 @@ const validText = (t) =>
   t.trim() &&
   [...t].length <= 4000 &&
   !t.includes("\0");
+// mDNS 响应的来源地址对应收到广播的网卡，多网卡时优先使用。
+export const peerAddress = (row) =>
+  [
+    row.referer?.address,
+    ...(Array.isArray(row.addresses) ? row.addresses : []),
+  ].find(isIPv4);
 class Link {
   constructor(net, socket, target, pair) {
     this.net = net;
@@ -285,7 +291,7 @@ export class Peers extends Ledger {
         const { v, id: m, n: name, b: broName, pin } = row.txt || {};
         const card = {
           person: { id: m, name, broName },
-          address: row.addresses?.find(isIPv4) || row.referer?.address,
+          address: peerAddress(row),
           port: row.port,
           pin,
         };
