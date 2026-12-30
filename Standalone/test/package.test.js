@@ -18,16 +18,25 @@ function fixture(t) {
       encoding: "utf8",
       timeout: 30000,
     });
-  t.after(() => {
+  const children = [];
+  const launch = (...args) => {
+    const child = spawn(...args);
+    const closed = new Promise((resolve) => child.once("close", resolve));
+    children.push({ child, closed });
+    return child;
+  };
+  t.after(async () => {
+    // Windows 不允许删除仍被侧栏进程用作工作目录的文件夹。
+    for (const { child } of children) child.kill();
+    await Promise.all(children.map(({ closed }) => closed));
     run("stop");
     cleanup();
   });
   const client = (host) => {
-    const child = spawn(process.execPath, [entry, "mcp", host], {
+    const child = launch(process.execPath, [entry, "mcp", host], {
       env,
       stdio: ["pipe", "pipe", "inherit"],
     });
-    t.after(() => child.kill());
     const lines = createInterface({ input: child.stdout })[
       Symbol.asyncIterator
     ]();
@@ -55,7 +64,7 @@ function fixture(t) {
       call: (name, args) => rpc("tools/call", { name, arguments: args }),
     };
   };
-  return { cwd, run, client };
+  return { cwd, run, client, launch };
 }
 test(
   "成品包独立启动、三宿主工具、管理隔离和重启恢复",
@@ -136,7 +145,7 @@ test(
 );
 
 test("Antigravity 左栏只向持有宿主令牌的管理页开放工作区", async (t) => {
-  const { run } = fixture(t);
+  const { run, launch } = fixture(t);
   const dest = run("prepare", "antigravity").trim();
   const folder = path.join(dest, "sidecars/workspace");
   const config = JSON.parse(fs.readFileSync(path.join(folder, "sidecar.json")));
@@ -152,7 +161,7 @@ test("Antigravity 左栏只向持有宿主令牌的管理页开放工作区", as
   await new Promise((resolve) => probe.close(resolve));
   const url = "http://127.0.0.1:" + port;
   const token = crypto.randomUUID();
-  const child = spawn(config.command, config.args, {
+  launch(config.command, config.args, {
     cwd: folder,
     env: {
       ...process.env,
@@ -160,7 +169,6 @@ test("Antigravity 左栏只向持有宿主令牌的管理页开放工作区", as
       ANTIGRAVITY_SIDECAR_UI_TOKEN: token,
     },
   });
-  t.after(() => child.kill());
   let page;
   for (let i = 0; i < 80 && !page; i++) {
     page = await fetch(url).catch(() => null);
